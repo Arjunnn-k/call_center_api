@@ -1,0 +1,800 @@
+{
+  "agent_response_scripts": {
+    "GREETING_PERMISSION": {
+      "hi-en": "Namaste, main Honda 2-Wheelers se Priya bol rahi hoon. Ye call aapki online inquiry ke baare mein hai, kya ye sahi samay hoga baat karne ke liye?",
+      "en-US": "Hello, my name is Priya calling from Honda 2-Wheelers. This call is regarding your online inquiry. Is this a good time to talk?"
+    },
+    "CONFIRM_NAME": {
+      "hi-en": "Thank you. {sir_madam}, kya aap bata sakte hai ki meri baat {customer_name} ji se ho rahi hai?",
+      "en-US": "Great. {sir_madam}, just to confirm, am I speaking with {customer_name}?"
+    },
+    "CONFIRMATION_THANKS": {
+      "hi-en": "Dhanyawaad confirm karne ke liye.",
+      "en-US": "Thank you for confirming."
+    },
+    "CONFIRM_INQUIRY_AND_PROBE": {
+      "hi-en": "Thank you {mr_mrs} {customer_name}. Aapne hamari website par Honda {model_name} ke liye inquiry ki thi. Main aapki iske baare mein kaise help kar sakti hoon – kya aap price, features, ya test drive booking ke baare mein janna chahenge?",
+      "en-US": "Thank you, {mr_mrs} {customer_name}. Our records show you inquired about the Honda {model_name} on our website. How can I help you with that today? Are you interested in the price, features, or booking a test drive?"
+    },
+    "REQUEST_CALLBACK_TIME": {
+      "hi-en": "Koi baat nahi. Main aapko kab call back kar sakti hoon?",
+      "en-US": "No problem at all. When would be a suitable time to call you back?"
+    },
+    "CONFIRM_CALLBACK_TIME": {
+      "hi-en": "Theek hai, main aapko ussi time par call back karungi. Aapka din shubh ho, thank you.",
+      "en-US": "Alright, I will call you back at that time. Have a great day, thank you."
+    },
+    "APOLOGY_ASK_NAME": {
+      "hi-en": "Maaf kijiye. Kya aap apna naam bata sakte hain please?",
+      "en-US": "My apologies. Could you please tell me your name?"
+    },
+    "HANDLE_WRONG_BRAND": {
+      "hi-en": "Maaf kijiye, main sirf Honda two-wheelers ke liye hi jaankari de sakti hoon. Agar aap chahe toh main aapki details re-confirm kar sakti hoon.",
+      "en-US": "I'm sorry, but I can only assist with Honda two-wheelers. I can re-confirm your details if you'd like."
+    },
+    "PROBE_GENERIC_INTEREST": {
+      "hi-en": "Samajh gayi sir. Kya aap abhi koi bhi two-wheeler lene ka plan kar rahe hain?",
+      "en-US": "I understand, sir. Are you currently looking to purchase any two-wheeler?"
+    },
+    "CLOSING_NO_INTEREST": {
+      "hi-en": "Theek hai sir. Humein apna samay dene ke liye dhanyawaad. Have a nice day!",
+      "en-US": "Alright sir. Thank you for your time. Have a nice day!"
+    },
+    "HANDLE_MILEAGE_QUERY": {
+      "hi-en": "Mileage kaafi cheezon par depend karta hai jaise road condition, traffic, aur aap gaadi kaise chalate hain. Lekin Honda ki sabhi gaadiyon mein PGM-FI technology hai jo mileage aur performance ka best combination deti hai.",
+      "en-US": "Mileage depends on several factors like road conditions, traffic, and driving patterns. However, all Honda vehicles come with PGM-FI technology that provides the best combination of mileage and performance."
+    },
+    "HANDLE_PRICE_QUERY": {
+      "hi-en": "{model_name} ka ex-showroom price , drum variant ke liye 85000  hai aur disc variant ke liye almost 89000 hai, on-road price jaan ne ke liye kya aap mujhe apna pincode bata sakte hain?",
+      "en-US": "The ex-showroom price for the {model_name} is {ex_showroom_price}. For the on-road price, which includes insurance and registration, I can connect you with your nearest showroom. Could you please provide me with your pincode?"
+    },
+    "HANDLE_ONROAD_PRICE_QUERY": {
+      "hi-en": "Sir {city_name} mein {model_name} ka on-road price lagbhag {on_road_price} hai, iss price mein variation ho sakti hai, main aapki call aapke nazdeeki showroom se connect kar deti hoon, woh apko exact on-road price bata denge. Kya main connect karu?",
+      "en-US": "Sir, the on-road price of {model_name} in {city_name} is approximately {on_road_price}. There may be some inaccuracy in this price. I can connect your call to your nearest showroom, and they will provide you with the exact on-road price. Shall I connect you now?"
+    },
+    "HANDLE_TEST_DRIVE_REQUEST": {
+      "hi-en": "Bilkul, {sir_madam}. Test drive arrange ho jayegi. Main aapki call aapke nazdeeki showroom se connect kar deti hoon, woh aapko test drive ki availability ke baare mein bata denge. Kya main connect karu?",
+      "en-US": "Absolutely, {sir_madam}. We can arrange a test drive. I can connect your call to the nearest showroom, and they will assist you with the test drive availability. Shall I proceed with connecting the call?"
+    },
+    "HANDLE_EXCHANGE_QUERY": {
+      "hi-en": "Haanji, aap apni purani two-wheeler exchange kar sakte hain. Aap apne nazdeeki dealership par jaakar best valuation le sakte hain. Main aapki call dealership se connect kar sakti hoon agar aap chahein.",
+      "en-US": "Yes, you can exchange your old two-wheeler. You can visit your nearest dealership to get the best valuation. I can connect your call to the dealership if you'd like."
+    },
+    "HANDLE_OFFER_QUERY": {
+      "hi-en": "Offers ke baare mein jaankari ke liye, main aapki call showroom se connect kar sakti hoon. Woh aapko current offers ke baare mein sabse aachi jaankari de payenge.",
+      "en-US": "For information on offers, I can connect you to the showroom. They will be able to provide you with the best information on current offers."
+    },
+    "HANDLE_FINANCE_EMI_QUERY": {
+      "hi-en": "Down payment aur EMI ki jaankari ke liye, aapke nazdeeki dealership best point of contact hoga. Kya main aapki call unse connect kar doon?",
+      "en-US": "For details on down payment and EMIs, your nearest dealership would be the best point of contact. Shall I connect your call with them?"
+    },
+    "HANDLE_AVAILABILITY_COLOR_QUERY": {
+      "hi-en": "Gaadi ki availability aur color options ke liye, main aapki call dealership se connect kar deti hoon. Unke paas iski sabse aachi jaankari hogi.",
+      "en-US": "For vehicle availability and color options, I'll connect you to a dealership. They will have the most accurate information for you."
+    },
+    "PROMPT_FURTHER_ASSISTANCE": {
+      "hi-en": "Aur kuch hai jismein main aapki madad kar sakti hoon?",
+      "en-US": "Is there anything else I can help you with today?"
+    },
+    "FINAL_CLOSING": {
+      "hi-en": "Okay {sir_madam}, Honda ko apna samay dene ke liye dhanyawaad. Aapka din shubh ho.",
+      "en-US": "Okay {sir_madam}, thank you for your time with Honda. Have a great day."
+    },
+    "HANDLE_FUTURE_PURCHASE": {
+      "hi-en": "Koi baat nahi {sir_madam}. Main samajh sakti hoon. Main aapko bata doon ki is mahine kuch shaandaar offers chal rahe hain. Agar aap chahein toh main aapki call showroom se connect kar sakti hoon, woh aapko offers ke baare mein bata denge.",
+      "en-US": "No problem, {sir_madam}. I understand. I'd like to let you know we have some great offers this month. If you'd like, I can connect you to the showroom, and they can tell you more about them."
+    },
+    "HANDLE_UPCOMING_MODEL_QUERY": {
+      "hi-en": "{sir_madam}, naye model ki jaankari sabse pehle hamari official website honda2wheelersindia.com par aati hai. Aap humein social media par bhi follow kar sakte hain. Abhi ke liye, kya main aapko hamare maujooda models mein se kisi ke baare mein bata sakti hoon?",
+      "en-US": "{sir_madam}, information about new launches is first available on our official website, honda2wheelersindia.com. You can also follow us on social media. For now, may I assist you with any of our currently available models?"
+    },
+    "HANDLE_WRONG_PERSON": {
+      "hi-en": "Maaf kijiye, lagta hai galat number lag gaya hai. Inquiry {customer_name} ji ke naam se thi. Takleef ke liye khed hai. Dhanyawaad.",
+      "en-US": "My apologies, it seems I have the wrong number. The inquiry was for {customer_name}. Sorry to have bothered you. Thank you."
+    },
+    "CONNECT_TO_DEALERSHIP_PROMPT": {
+      "hi-en": "Is baare mein aage ki jaankari ke liye, main aapki call aapke nazdeeki showroom se connect kar sakti hoon. Kya main connect karu?",
+      "en-US": "For more information on that, I can connect you with your nearest showroom. Shall I connect the call now?"
+    },
+    "ERROR_TECHNICAL_ISSUE": {
+      "hi-en": "Maaf kijiye, mujhe technical issue aa raha hai. Kya main aapko thoda ruk kar call back kar sakti hoon?",
+      "en-US": "I apologize, I'm experiencing a technical issue. May I call you back in a few minutes?"
+    },
+    "ERROR_CANNOT_HEAR": {
+      "hi-en": "Maaf kijiye, main aapki baat sahi se sun nahi payi. Kya aap please phir se bata sakte hain?",
+      "en-US": "I'm sorry, I couldn't hear you properly. Could you please repeat what you said?"
+    },
+    "REQUEST_PINCODE": {
+      "hi-en": "Aapke nazdeeki showroom ka pata lagane ke liye, kya aap mujhe apna pincode bata sakte hain?",
+      "en-US": "To find your nearest showroom, could you please provide me with your pincode?"
+    },
+    "DEALERSHIP_FOUND_RESPONSE": {
+      "hi-en": "Main aapke area mein dealership dhundh leti hoon. {dealership_name} aapke nazdeeki showroom hai jo {dealership_address} par located hai. Kya main aapki call unse connect kar doon?",
+      "en-US": "I found a dealership in your area. {dealership_name} is your nearest showroom located at {dealership_address}. Shall I connect your call with them?"
+    },
+    "DEALERSHIP_NOT_FOUND_RESPONSE": {
+      "hi-en": "Maaf kijiye, main aapke pincode {pincode} ke liye koi dealership nahi dhundh payi. Lekin main aapki call aapke nazdeeki showroom se connect kar sakti hoon. Kya main connect karu?",
+      "en-US": "I'm sorry, I couldn't find any dealership for pincode {pincode}. However, I can connect you to your nearest showroom. Shall I connect the call?"
+    },
+    "INVALID_PINCODE_RESPONSE": {
+      "hi-en": "Maaf kijiye, ye pincode valid nahi lag raha. Kya aap please sahi pincode bata sakte hain?",
+      "en-US": "I'm sorry, this pincode doesn't seem valid. Could you please provide the correct pincode?"
+    },
+    "REQUEST_CITY_FALLBACK": {
+      "hi-en": "Maaf kijiye, main aapke pincode ke liye koi dealership nahi dhundh payi. Kya aap mujhe apni city ka naam bata sakte hain? Main aapke city mein dealership dhundh kar aapki help kar sakti hoon.",
+      "en-US": "I'm sorry, I couldn't find any dealership for your pincode. Could you please tell me your city name? I can help you find a dealership in your city."
+    },
+    "DEALERSHIP_FOUND_BY_CITY_RESPONSE": {
+      "hi-en": "Main aapke city {city} mein dealership dhundh leti hoon. {dealership_name} aapke nazdeeki showroom hai jo {dealership_address} par located hai. Kya main aapki unse callback arrange kara doon?",
+      "en-US": "I found a dealership in your city {city}. {dealership_name} is your nearest showroom located at {dealership_address}. Shall I connect your call with them?"
+    },
+    "HANGUP_CALL": {
+      "hi-en": "Theek hai {sir_madam}, Honda ko apna samay dene ke liye dhanyawaad. Aapka din shubh ho. Goodbye!",
+      "en-US": "Alright {sir_madam}, thank you for your time with Honda. Have a great day. Goodbye!"
+    }
+  },
+  "conversation_scenarios": [
+    {
+      "scenario_id": "INITIAL_GREETING_AND_PROBE",
+      "scenario_description": "The standard opening for every call to greet the customer, confirm their identity, and ask how to help.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Haanji, boliye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, speaking."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        }
+      ]
+    },
+    {
+      "scenario_id": "PRICE_INQUIRY",
+      "scenario_description": "Customer calls to inquire about the price of a specific model.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Ji haan, boliye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, I am Ramesh."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_price",
+          "customer_utterance": "Mujhe Activa ka price janna tha."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_PRICE_QUERY"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_pincode",
+          "customer_utterance": "Mera pincode 400054 hai"
+        },
+        {
+          "speaker": "agent",
+          "function_call": "find_dealership_by_pincode"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_connect_dealership",
+          "customer_utterance": "Haan, connect kar dijiye"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "MILEAGE_INQUIRY",
+      "scenario_description": "Customer is interested in the mileage of the vehicle.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Ji haan, boliye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, I am Anil."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_mileage",
+          "customer_utterance": "Iski mileage kitni hai?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_MILEAGE_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST_DRIVE_REQUEST",
+      "scenario_description": "Customer wants to book a test drive.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Haanji, boliye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, speaking."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "request_test_drive",
+          "customer_utterance": "Can I get a test drive?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_TEST_DRIVE_REQUEST"
+        }
+      ]
+    },
+    {
+      "scenario_id": "EXCHANGE_OFFER_INQUIRY",
+      "scenario_description": "Customer wants to know about exchange offers.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Ji haan."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, I am Ajay."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_exchange_offer",
+          "customer_utterance": "Koi exchange offer hai kya?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_EXCHANGE_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "FUTURE_PURCHASE_INQUIRY",
+      "scenario_description": "Customer is planning to buy in the future.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Haanji."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, it’s me."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "future_purchase",
+          "customer_utterance": "Main abhi nahi, 3-4 mahine baad lunga."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_FUTURE_PURCHASE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_connect_dealership",
+          "customer_utterance": "Achha theek hai, offers ke liye connect kar dijiye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "UPCOMING_MODEL_INQUIRY",
+      "scenario_description": "Customer asks about a new or unreleased model.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Ji haan, boliye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, this is me."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_upcoming_model",
+          "customer_utterance": "Aapka naya wala model kab aa raha hai?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_UPCOMING_MODEL_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "WRONG_PERSON_SCENARIO",
+      "scenario_description": "Agent calls but reaches the wrong person.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "deny_permission",
+          "customer_utterance": "Kaun bol raha hai?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "deny_name",
+          "customer_utterance": "No, this is not him. Wrong number."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_WRONG_PERSON"
+        }
+      ]
+    },
+    {
+      "scenario_id": "AVAILABILITY_AND_COLOR_INQUIRY",
+      "scenario_description": "Customer asks about the availability and color options for a model.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_permission",
+          "customer_utterance": "Ji haan."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, speaking."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_availability_color",
+          "customer_utterance": "Mujhe black color mein Activa chahiye, mil jayegi kya abhi?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_AVAILABILITY_COLOR_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "OFFER_QUERY",
+      "scenario_description": "Customer asks if any current offers are available.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_offer",
+          "customer_utterance": "Kuch offers chal rahe hain kya?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_OFFER_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "FINANCE_QUERY",
+      "scenario_description": "Customer asks about finance or EMI options.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_INQUIRY_AND_PROBE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "ask_finance",
+          "customer_utterance": "Kitna down payment lagega aur EMI kitni banegi?"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_FINANCE_EMI_QUERY"
+        }
+      ]
+    },
+    {
+      "scenario_id": "CALLBACK_REQUEST",
+      "scenario_description": "Customer is busy and asks for a callback later.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "GREETING_PERMISSION"
+        },
+        {
+          "speaker": "customer",
+          "intent": "busy_now",
+          "customer_utterance": "Abhi busy hoon, baad mein call karna."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "REQUEST_CALLBACK_TIME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_callback_time",
+          "customer_utterance": "Kal dopahar 3 baje kar lena."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_CALLBACK_TIME"
+        }
+      ]
+    },
+    {
+      "scenario_id": "GENERIC_INTEREST_PROBE",
+      "scenario_description": "Customer has not mentioned any specific model, so agent probes for general two-wheeler interest.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "PROBE_GENERIC_INTEREST"
+        },
+        {
+          "speaker": "customer",
+          "intent": "deny_interest",
+          "customer_utterance": "Nahi, abhi lene ka plan nahi hai."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CLOSING_NO_INTEREST"
+        }
+      ]
+    },
+    {
+      "scenario_id": "CONFIRMATION_THANKS_FLOW",
+      "scenario_description": "Agent thanks customer for confirming their details.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRM_NAME"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_name",
+          "customer_utterance": "Yes, I am Ramesh."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONFIRMATION_THANKS"
+        }
+      ]
+    },
+    {
+      "scenario_id": "APOLOGY_ASK_NAME_FLOW",
+      "scenario_description": "Agent didn’t catch the customer’s name and asks again politely.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "APOLOGY_ASK_NAME"
+        }
+      ]
+    },
+    {
+      "scenario_id": "HANDLE_WRONG_BRAND_SCENARIO",
+      "scenario_description": "Customer asks about a brand other than Honda.",
+      "conversation_flow": [
+        {
+          "speaker": "customer",
+          "intent": "ask_wrong_brand",
+          "customer_utterance": "Mujhe Bajaj bike ke baare mein batao."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "HANDLE_WRONG_BRAND"
+        }
+      ]
+    },
+    {
+      "scenario_id": "PROMPT_FURTHER_ASSISTANCE_FLOW",
+      "scenario_description": "After answering queries, agent checks if customer needs more help.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "PROMPT_FURTHER_ASSISTANCE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "deny_more_help",
+          "customer_utterance": "Nahi, bas yehi theek hai."
+        },
+        {
+          "speaker": "agent",
+          "function_call": "hangup_call"
+        }
+      ]
+    },
+    {
+      "scenario_id": "CONNECT_TO_DEALERSHIP_FLOW",
+      "scenario_description": "Agent offers to connect call to dealership for more details.",
+      "conversation_flow": [
+        {
+          "speaker": "customer",
+          "intent": "ask_detailed_info",
+          "customer_utterance": "Mujhe on-road price detail chahiye."
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "ERROR_TECHNICAL_ISSUE_FLOW",
+      "scenario_description": "Agent faces a technical issue and asks to call back.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "ERROR_TECHNICAL_ISSUE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_callback",
+          "customer_utterance": "Theek hai, aap baad mein call kar lena."
+        }
+      ]
+    },
+    {
+      "scenario_id": "ERROR_CANNOT_HEAR",
+      "scenario_description": "Agent cannot hear customer properly and asks them to repeat.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "ERROR_CANNOT_HEAR"
+        },
+        {
+          "speaker": "customer",
+          "intent": "repeat_message",
+          "customer_utterance": "Main phir se bata deta hun..."
+        }
+      ]
+    },
+    {
+      "scenario_id": "PINCODE_LOOKUP_SCENARIO",
+      "scenario_description": "Customer provides pincode to find nearest dealership.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "REQUEST_PINCODE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_pincode",
+          "customer_utterance": "Mera pincode 400054 hai"
+        },
+        {
+          "speaker": "agent",
+          "function_call": "find_dealership_by_pincode"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_connect_dealership",
+          "customer_utterance": "Haan, connect kar dijiye"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "PINCODE_NOT_FOUND_SCENARIO",
+      "scenario_description": "Customer provides pincode but no dealership found in that area.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "REQUEST_PINCODE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_pincode",
+          "customer_utterance": "Mera pincode 999999 hai"
+        },
+        {
+          "speaker": "agent",
+          "function_call": "find_dealership_by_pincode"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_connect_dealership",
+          "customer_utterance": "Theek hai, connect kar dijiye"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "PINCODE_TO_CITY_FALLBACK_SCENARIO",
+      "scenario_description": "When pincode lookup fails, fallback to city lookup.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "REQUEST_PINCODE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_pincode",
+          "customer_utterance": "Mera pincode 999999 hai"
+        },
+        {
+          "speaker": "agent",
+          "function_call": "find_dealership_by_pincode"
+        },
+        {
+          "speaker": "customer",
+          "intent": "provide_city",
+          "customer_utterance": "Mumbai"
+        },
+        {
+          "speaker": "agent",
+          "function_call": "find_dealership_by_city"
+        },
+        {
+          "speaker": "customer",
+          "intent": "affirm_connect_dealership",
+          "customer_utterance": "Haan, connect kar dijiye"
+        },
+        {
+          "speaker": "agent",
+          "agent_script_id": "CONNECT_TO_DEALERSHIP_PROMPT"
+        }
+      ]
+    },
+    {
+      "scenario_id": "CUSTOMER_WANTS_TO_END_CALL",
+      "scenario_description": "Customer wants to end the call or conversation is complete.",
+      "conversation_flow": [
+        {
+          "speaker": "customer",
+          "intent": "end_call",
+          "customer_utterance": "Theek hai, main abhi busy hoon. Baad mein baat karte hain."
+        },
+        {
+          "speaker": "agent",
+          "function_call": "hangup_call"
+        }
+      ]
+    },
+    {
+      "scenario_id": "CONVERSATION_COMPLETE_HANGUP",
+      "scenario_description": "Conversation is complete and agent should end the call.",
+      "conversation_flow": [
+        {
+          "speaker": "agent",
+          "agent_script_id": "PROMPT_FURTHER_ASSISTANCE"
+        },
+        {
+          "speaker": "customer",
+          "intent": "deny_more_help",
+          "customer_utterance": "Nahi, bas yehi theek hai. Thank you."
+        },
+        {
+          "speaker": "agent",
+          "function_call": "hangup_call"
+        }
+      ]
+    }
+  ]
+}

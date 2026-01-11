@@ -1,0 +1,1387 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { Model } from "mongoose";
+import { Call, CallDocument } from "../entities/call.entity";
+import {
+  CallStatusLog,
+  CallStatusLogDocument,
+} from "../entities/call-status-log.entity";
+import {
+  CallStatusUpdateDto,
+  LiveCallData,
+  ConversationEntry,
+} from "./call-tracking.controller";
+
+@Injectable()
+export class CallTrackingService {
+  private readonly logger = new Logger(CallTrackingService.name);
+
+  // In-memory storage for live call data
+  private liveCallsMap: Map<string, LiveCallData> = new Map(); // roomName -> LiveCallData
+  private callIdToRoomMap: Map<string, string> = new Map(); // callId -> roomName
+  private phoneToRoomMap: Map<string, string> = new Map(); // phoneNumber -> roomName
+
+  constructor(
+    @InjectModel(Call.name) private callModel: Model<CallDocument>,
+    @InjectModel(CallStatusLog.name)
+    private callStatusLogModel: Model<CallStatusLogDocument>
+  ) {}
+
+  /**
+   * Helper function to clean room name by removing extra quotes and escapes
+   */
+  private cleanRoomName(roomName: string): string {
+    if (!roomName) return roomName;
+
+    let cleaned = roomName.trim();
+
+    // Remove escaped quotes (e.g., \"room-123\" -> room-123)
+    cleaned = cleaned.replace(/\\"/g, "");
+    cleaned = cleaned.replace(/\\'/g, "");
+
+    // Remove surrounding quotes if they exist
+    while (
+      (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'"))
+    ) {
+      cleaned = cleaned.slice(1, -1);
+    }
+
+    this.logger.log(`🧹 Cleaned room name: "${roomName}" -> "${cleaned}"`);
+    return cleaned;
+  }
+
+  /**
+   * Update call status from LiveKit agent
+   */
+  async updateCallStatus(statusData: CallStatusUpdateDto): Promise<any> {
+    const {
+      roomName,
+      phoneNumber,
+      status,
+      timestamp,
+      participantId,
+      duration,
+      errorMessage,
+      metadata,
+      s3Url,
+    } = statusData;
+
+    this.logger.log(
+      `📞 Status Update: ${roomName} - ${status} for ${phoneNumber}`
+    );
+    this.logger.log(`📞 Full status data: ${JSON.stringify(statusData)}`);
+
+    // Debug S3 URL specifically
+    if (s3Url) {
+      this.logger.log(`🎵 S3 URL received: ${s3Url}`);
+    } else {
+      this.logger.log(`⚠️ No S3 URL provided in status update`);
+    }
+
+    try {
+      // Find or create live call data
+      let liveCall = this.liveCallsMap.get(roomName);
+
+      // Helper to parse timestamp (handles both ISO and millisecond strings)
+      const parseTimestamp = (ts: string): Date => {
+        if (/^\d+$/.test(ts)) {
+          return new Date(parseInt(ts, 10));
+        }
+        return new Date(ts);
+      };
+
+      if (!liveCall) {
+        // Try to find the call in database by room name first, then by phone number
+        const dbCall = await this.findCallByRoomOrPhone(roomName, phoneNumber);
+
+        liveCall = {
+          callId: dbCall
+            ? (dbCall._id as any).toString()
+            : this.generateTempId(),
+          roomName,
+          phoneNumber,
+          status,
+          lastUpdate: parseTimestamp(timestamp),
+          conversationCount: 0,
+        };
+
+        // Debug the callId being used
+        this.logger.log(
+          `🔍 Live call created with callId: ${liveCall.callId} (from DB: ${!!dbCall})`
+        );
+
+        this.liveCallsMap.set(roomName, liveCall);
+        this.phoneToRoomMap.set(phoneNumber, roomName);
+
+        if (dbCall) {
+          this.callIdToRoomMap.set(liveCall.callId, roomName);
+
+          // IMPORTANT: Update the call record with the room name if it doesn't have one
+          if (!dbCall.room) {
+            const cleanedRoomName = this.cleanRoomName(roomName);
+            this.logger.log(
+              `📝 Updating call ${liveCall.callId} with room name: ${cleanedRoomName}`
+            );
+            await this.callModel.findByIdAndUpdate(liveCall.callId, {
+              room: cleanedRoomName,
+            });
+          }
+        }
+      }
+
+      // Store the exact status log with timestamp
+      await this.storeStatusLog(liveCall.callId, status, timestamp, {
+        roomName,
+        phoneNumber,
+        participantId,
+        duration,
+        errorMessage,
+        metadata,
+        source: "agent",
+      });
+
+      // Update live call data with exact status
+      liveCall.status = status;
+      liveCall.lastUpdate = parseTimestamp(timestamp);
+
+      if (participantId) {
+        liveCall.participantId = participantId;
+      }
+
+      if (status === "in_progress" && !liveCall.startTime) {
+        liveCall.startTime = parseTimestamp(timestamp);
+      }
+
+      if (
+        (status === "completed" || status === "failed") &&
+        !liveCall.endTime
+      ) {
+        liveCall.endTime = parseTimestamp(timestamp);
+        if (duration) {
+          liveCall.duration = duration;
+        } else if (liveCall.startTime) {
+          liveCall.duration = Math.round(
+            (liveCall.endTime.getTime() - liveCall.startTime.getTime()) / 1000
+          );
+        }
+      }
+
+      // Update database if we have a valid call ID
+      if (liveCall.callId && !liveCall.callId.startsWith("temp_")) {
+        this.logger.log(
+          `🔄 Updating database call ${liveCall.callId} with status: ${status}`
+        );
+        await this.updateDatabaseCall(liveCall, status, errorMessage, s3Url);
+      } else {
+        this.logger.warn(
+          `⚠️ Skipping database update - callId: ${liveCall.callId} (temp or missing)`
+        );
+        this.logger.warn(
+          `⚠️ This means the S3 URL will NOT be saved to the database!`
+        );
+
+        // CRITICAL: Try to find the real call and update it
+        // This happens when the agent sends status before we've matched the call to the database
+        this.logger.log(
+          `🔄 Attempting to find and update call by phone: ${phoneNumber}`
+        );
+        const realCall = await this.findCallByRoomOrPhone(
+          roomName,
+          phoneNumber
+        );
+
+        if (realCall) {
+          const realCallId = (realCall._id as any).toString();
+          this.logger.log(
+            `✅ Found real call: ${realCallId}, updating temp ID and saving to database`
+          );
+
+          // Update the liveCall with the real ID
+          liveCall.callId = realCallId;
+          this.callIdToRoomMap.set(realCallId, roomName);
+
+          // Update the room name in database if needed
+          if (!realCall.room) {
+            const cleanedRoomName = this.cleanRoomName(roomName);
+            await this.callModel.findByIdAndUpdate(realCallId, {
+              room: cleanedRoomName,
+            });
+            this.logger.log(
+              `📝 Updated call ${realCallId} with room name: ${cleanedRoomName}`
+            );
+          }
+
+          // Now update with the status and s3Url
+          await this.updateDatabaseCall(liveCall, status, errorMessage, s3Url);
+        } else if (s3Url && status === "completed") {
+          // Last resort fallback
+          this.logger.log(
+            `🔄 Last resort: Attempting fallback update for S3 URL: ${s3Url}`
+          );
+          await this.fallbackUpdateCallWithS3Url(phoneNumber, s3Url, roomName);
+        }
+      }
+
+      // Clean up completed calls after some time
+      if (status === "completed" || status === "failed") {
+        setTimeout(() => {
+          this.cleanupCall(roomName);
+        }, 60000); // Clean up after 1 minute
+      }
+
+      return {
+        callId: liveCall.callId,
+        status: liveCall.status,
+        roomName,
+      };
+    } catch (error) {
+      this.logger.error(`Error updating call status: ${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Get call status by call ID
+   */
+  async getCallStatus(callId: string): Promise<LiveCallData | null> {
+    const roomName = this.callIdToRoomMap.get(callId);
+    if (roomName) {
+      return this.liveCallsMap.get(roomName) || null;
+    }
+
+    // Fallback: try to find by call ID in our live calls
+    for (const liveCall of this.liveCallsMap.values()) {
+      if (liveCall.callId === callId) {
+        return liveCall;
+      }
+    }
+
+    // If not in memory, check database for completed/historical call
+    try {
+      const dbCall = await this.callModel
+        .findById(callId)
+        .populate("contact", "phone name")
+        .exec();
+      if (dbCall) {
+        // Get status history from logs
+        const statusHistory = await this.getCallStatusHistory(callId);
+        const latestStatus =
+          statusHistory.length > 0 ? statusHistory[0].status : dbCall.status;
+
+        // Extract phone number from populated contact
+        const contact = dbCall.contact as any;
+        const phoneNumber = contact?.phone || "";
+
+        return {
+          callId: callId,
+          roomName:
+            statusHistory.length > 0 ? statusHistory[0].roomName || "" : "",
+          phoneNumber: phoneNumber,
+          status: latestStatus,
+          startTime: dbCall.startedAt,
+          endTime: dbCall.completedAt,
+          duration: dbCall.duration,
+          lastUpdate:
+            (dbCall as any).updatedAt || new Date((dbCall as any).createdAt),
+          conversationCount: 0,
+        };
+      }
+    } catch (error) {
+      this.logger.error(`Error fetching call from database: ${error.message}`);
+    }
+
+    return null;
+  }
+
+  /**
+   * Get conversation history from call document
+   */
+  async getCallConversationFromDB(callId: string): Promise<any[]> {
+    try {
+      const call = await this.callModel.findById(callId).lean();
+
+      if (!call) {
+        this.logger.warn(`⚠️ Call not found: ${callId}`);
+        return [];
+      }
+
+      // Only return the first transcript entry if there are duplicates
+      // The transcript array may contain duplicate entries; deduplicate by string value
+      if (Array.isArray(call.transcript) && call.transcript.length > 1) {
+        // Remove duplicates by string value, preserving order
+        const uniqueTranscripts = Array.from(new Set(call.transcript));
+        // Return only the first unique transcript entry, or an empty array if none
+        return uniqueTranscripts.length > 0 ? [uniqueTranscripts[0]] : [];
+      }
+      return call.transcript?.slice(1) || [];
+    } catch (error) {
+      this.logger.error(`Error getting conversation from DB: ${error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Get live call data by room name
+   */
+  async getLiveCallDataByRoom(roomName: string): Promise<LiveCallData | null> {
+    const liveCall = this.liveCallsMap.get(roomName);
+    if (!liveCall) return null;
+
+    // Get conversation count from database
+    let conversationCount = 0;
+    try {
+      const call = await this.callModel
+        .findById(liveCall.callId)
+        .select("conversation")
+        .lean();
+      conversationCount = call?.conversation?.length || 0;
+    } catch (error) {
+      this.logger.error(`Error fetching conversation count: ${error.message}`);
+    }
+
+    return {
+      ...liveCall,
+      conversationCount,
+    };
+  }
+
+  /**
+   * Get all active calls
+   */
+  async getAllActiveCalls(): Promise<LiveCallData[]> {
+    const activeCalls: LiveCallData[] = [];
+
+    for (const [roomName, liveCall] of this.liveCallsMap.entries()) {
+      // Get conversation count from database
+      let conversationCount = 0;
+      try {
+        const call = await this.callModel
+          .findById(liveCall.callId)
+          .select("conversation")
+          .lean();
+        conversationCount = call?.conversation?.length || 0;
+      } catch (error) {
+        this.logger.error(
+          `Error fetching conversation count for ${liveCall.callId}: ${error.message}`
+        );
+      }
+
+      activeCalls.push({
+        ...liveCall,
+        conversationCount,
+      });
+    }
+
+    // Sort by last update time (most recent first)
+    return activeCalls.sort(
+      (a, b) => b.lastUpdate.getTime() - a.lastUpdate.getTime()
+    );
+  }
+
+  /**
+   * Update call conversation in database
+   */
+  async updateCallConversation(conversationData: {
+    roomName: string;
+    timestamp: string;
+    speaker: "agent" | "customer";
+    message: string;
+    intent?: string;
+    confidence?: number;
+    metadata?: any;
+  }): Promise<any> {
+    const {
+      roomName,
+      timestamp,
+      speaker,
+      message,
+      intent,
+      confidence,
+      metadata,
+    } = conversationData;
+
+    this.logger.log(
+      `💬 Updating conversation for room: ${roomName} - ${speaker}: ${message.substring(0, 50)}...`
+    );
+
+    try {
+      // Helper to parse timestamp
+      const parseTimestamp = (ts: string): Date => {
+        if (/^\d+$/.test(ts)) {
+          return new Date(parseInt(ts, 10));
+        }
+        return new Date(ts);
+      };
+
+      // Find the call by room name
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      const call = await this.callModel.findOne({
+        room: cleanedRoomName,
+      });
+
+      if (!call) {
+        this.logger.warn(`⚠️ Call not found for room: ${roomName}`);
+        return {
+          success: false,
+          message: "Call not found for this room",
+        };
+      }
+
+      // Create conversation entry
+      const conversationEntry = {
+        timestamp: parseTimestamp(timestamp),
+        speaker,
+        message,
+        intent,
+        confidence,
+        metadata,
+      };
+
+      // Add to conversation array
+      await this.callModel.findByIdAndUpdate(
+        call._id,
+        {
+          $push: {
+            conversation: conversationEntry,
+          },
+        },
+        { new: true }
+      );
+
+      this.logger.log(
+        `✅ Conversation updated for call ${call._id} in room ${roomName}`
+      );
+
+      return {
+        success: true,
+        callId: (call._id as any).toString(),
+        conversationCount: (call.conversation?.length || 0) + 1,
+      };
+    } catch (error) {
+      this.logger.error(`Error updating call conversation: ${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Update call transcript in database
+   */
+  async updateCallTranscript(transcriptData: {
+    roomName: string;
+    phoneNumber: string;
+    speaker: "agent" | "customer";
+    text: string;
+    isFinal?: boolean;
+    metadata?: any;
+  }): Promise<any> {
+    const { roomName, phoneNumber, speaker, text, isFinal, metadata } =
+      transcriptData;
+
+    this.logger.log(
+      `📝 Updating transcript for room: ${roomName} - ${speaker}: ${text.substring(0, 50)}...`
+    );
+    this.logger.log(
+      `📝 Full transcript data: ${JSON.stringify(
+        {
+          roomName,
+          phoneNumber,
+          speaker,
+          textLength: text.length,
+        },
+        null,
+        2
+      )}`
+    );
+
+    try {
+      // Find the call by room name first, then by phone number as fallback
+      this.logger.log(`🔍 Searching for call with room: ${roomName}`);
+
+      // Debug: Check all calls in the database
+      const allCalls = await this.callModel
+        .find({})
+        .select("room _id")
+        .limit(10)
+        .lean();
+      this.logger.log(
+        `📋 Sample calls in DB: ${JSON.stringify(
+          allCalls.map((c) => ({ id: c._id, room: c.room })),
+          null,
+          2
+        )}`
+      );
+
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      const call = await this.callModel.findOne({
+        room: cleanedRoomName,
+      });
+
+      if (!call) {
+        this.logger.error(
+          `❌ Call not found for room: ${roomName} or phone: ${phoneNumber}`
+        );
+        return {
+          success: false,
+          message: "Call not found for this room or phone number",
+        };
+      }
+
+      this.logger.log(`📞 Found call: ${call._id} for room: ${roomName}`);
+
+      // Create transcript entry as formatted string
+      const timestamp_str = new Date().toISOString();
+      const transcriptEntry = `[${timestamp_str}] ${speaker}: ${text}`;
+
+      // Push to transcript array
+      const updateResult = await this.callModel.findByIdAndUpdate(
+        call._id,
+        {
+          $push: {
+            transcript: transcriptEntry,
+          },
+        },
+        { new: true }
+      );
+
+      if (updateResult) {
+        this.logger.log(
+          `✅ Transcript updated for call ${call._id} in room ${roomName}`
+        );
+      } else {
+        this.logger.error(
+          `❌ Failed to update call ${call._id} with transcript`
+        );
+        return {
+          success: false,
+          message: "Failed to update call transcript",
+        };
+      }
+
+      return {
+        success: true,
+        transcriptId: `transcript_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        callId: (call._id as any).toString(),
+        transcriptCount: (call.transcript?.length || 0) + 1,
+        roomName: roomName,
+        phoneNumber: phoneNumber,
+      };
+    } catch (error) {
+      this.logger.error(`❌ Error updating call transcript: ${error.message}`);
+      this.logger.error(`❌ Stack trace: ${error.stack}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Update call with batch transcripts
+   */
+  async updateCallBatchTranscripts(batchTranscriptData: {
+    roomName: string;
+    phoneNumber: string;
+    timestamp: string;
+    transcripts: Array<{
+      speaker: "agent" | "customer";
+      text: string;
+      isFinal?: boolean;
+      segmentId?: string;
+      transcribedTrackId?: string;
+      startTime?: number;
+      endTime?: number;
+      metadata?: any;
+    }>;
+  }): Promise<any> {
+    const { roomName, phoneNumber, timestamp, transcripts } =
+      batchTranscriptData;
+
+    this.logger.log(
+      `📝 Updating batch transcripts for room: ${roomName} - ${transcripts.length} transcripts`
+    );
+    this.logger.log(
+      `📝 Full batch transcript data: ${JSON.stringify(
+        {
+          roomName,
+          phoneNumber,
+          transcriptCount: transcripts.length,
+          timestamp,
+        },
+        null,
+        2
+      )}`
+    );
+
+    try {
+      // Helper to parse timestamp
+      const parseTimestamp = (ts: string): Date => {
+        if (/^\d+$/.test(ts)) {
+          return new Date(parseInt(ts, 10));
+        }
+        return new Date(ts);
+      };
+
+      // Find the call by room name first, then by phone number as fallback
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      let call = await this.callModel.findOne({
+        room: cleanedRoomName,
+      });
+
+      if (!call) {
+        this.logger.warn(
+          `⚠️ Call not found for room: ${roomName}, trying to find by phone: ${phoneNumber}`
+        );
+
+        // Try to find by phone number for recent calls
+        const callByPhone = await this.callModel
+          .findOne({
+            $or: [
+              { status: "in_progress" },
+              { status: "completed" },
+              { status: "failed" },
+            ],
+          })
+          .populate("contact", "phone")
+          .exec();
+
+        if (callByPhone) {
+          const contact = callByPhone.contact as any;
+          if (contact && contact.phone === phoneNumber) {
+            this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+            call = callByPhone;
+          } else {
+            call = null;
+          }
+        }
+      }
+
+      if (!call) {
+        this.logger.error(
+          `❌ Call not found for room: ${roomName} or phone: ${phoneNumber}`
+        );
+        return {
+          success: false,
+          message: "Call not found for this room or phone number",
+        };
+      }
+
+      this.logger.log(`📞 Found call: ${call._id} for room: ${roomName}`);
+
+      // Process all transcripts and build array of formatted strings
+      const transcriptEntries: string[] = transcripts.map(
+        (transcript, index) => {
+          // Use individual transcript timestamp if available, otherwise use batch timestamp
+          let transcriptTimestamp = parseTimestamp(timestamp);
+
+          if (transcript.metadata && transcript.metadata.timestamp) {
+            try {
+              transcriptTimestamp = parseTimestamp(
+                transcript.metadata.timestamp
+              );
+            } catch (e) {
+              this.logger.warn(
+                `⚠️ Invalid timestamp in transcript ${index}, using batch timestamp`
+              );
+            }
+          }
+
+          const timestamp_str = transcriptTimestamp.toISOString();
+          return `[${timestamp_str}] ${transcript.speaker}: ${transcript.text}`;
+        }
+      );
+
+      this.logger.log(
+        `📝 Processing ${transcriptEntries.length} transcript entries`
+      );
+
+      // Push all transcripts to array
+      const updateResult = await this.callModel.findByIdAndUpdate(
+        call._id,
+        {
+          $push: {
+            transcript: { $each: transcriptEntries },
+          },
+        },
+        { new: true }
+      );
+
+      if (updateResult) {
+        this.logger.log(
+          `✅ Batch transcripts updated for call ${call._id} in room ${roomName} - ${transcriptEntries.length} transcripts`
+        );
+
+        // Log some sample transcripts for debugging
+        const sampleTranscripts = transcriptEntries.slice(0, 3);
+        this.logger.log(
+          `📝 Sample transcripts: ${JSON.stringify(sampleTranscripts, null, 2)}`
+        );
+      } else {
+        this.logger.error(
+          `❌ Failed to update call ${call._id} with transcripts`
+        );
+      }
+
+      return {
+        success: true,
+        callId: (call._id as any).toString(),
+        transcriptCount: transcriptEntries.length,
+        roomName: roomName,
+        phoneNumber: phoneNumber,
+      };
+    } catch (error) {
+      this.logger.error(
+        `❌ Error updating batch transcripts: ${error.message}`
+      );
+      this.logger.error(`❌ Stack trace: ${error.stack}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Simple transcript update - accepts any data and saves as string
+   */
+  async updateCallTranscriptSimple(transcriptData: any): Promise<any> {
+    try {
+      this.logger.log(
+        `📝 Simple transcript update: ${JSON.stringify(transcriptData, null, 2)}`
+      );
+
+      const { roomName, phoneNumber } = transcriptData;
+
+      // Find the call by room name first, then by phone number as fallback
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      let call = await this.callModel.findOne({
+        room: cleanedRoomName,
+      });
+
+      if (!call) {
+        this.logger.warn(
+          `⚠️ Call not found for room: ${roomName}, trying to find by phone: ${phoneNumber}`
+        );
+
+        // Try to find by phone number for recent calls
+        const calls = await this.callModel
+          .find({
+            $or: [
+              { status: "in_progress" },
+              { status: "completed" },
+              { status: "failed" },
+              { status: "starting" },
+              { status: "participant_joined" },
+            ],
+          })
+          .populate("contact", "phone")
+          .exec();
+
+        // Find the call with matching phone number
+        for (const potentialCall of calls) {
+          const contact = potentialCall.contact as any;
+          if (contact && contact.phone === phoneNumber) {
+            call = potentialCall;
+            this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+            break;
+          }
+        }
+      }
+
+      if (!call) {
+        this.logger.error(
+          `❌ Call not found for room: ${roomName} or phone: ${phoneNumber}`
+        );
+        return {
+          success: false,
+          message: "Call not found for this room or phone number",
+        };
+      }
+
+      this.logger.log(`📞 Found call: ${call._id} for room: ${roomName}`);
+
+      // Convert transcript data to string and push to array
+      const transcriptString = JSON.stringify(transcriptData, null, 2);
+
+      // Push to transcript array
+      const updateResult = await this.callModel.findByIdAndUpdate(
+        call._id,
+        {
+          $push: {
+            transcript: transcriptString,
+          },
+        },
+        { new: true }
+      );
+
+      if (updateResult) {
+        this.logger.log(
+          `✅ Simple transcript updated for call ${call._id} in room ${roomName}`
+        );
+      } else {
+        this.logger.error(
+          `❌ Failed to update call ${call._id} with transcript`
+        );
+      }
+
+      return {
+        success: true,
+        callId: (call._id as any).toString(),
+        roomName: roomName,
+        phoneNumber: phoneNumber,
+      };
+    } catch (error) {
+      this.logger.error(
+        `❌ Error updating simple transcript: ${error.message}`
+      );
+      this.logger.error(`❌ Stack trace: ${error.stack}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Get transcripts for a specific call
+   */
+  async getCallTranscripts(callId: string): Promise<any> {
+    try {
+      this.logger.log(`📝 Getting transcripts for call: ${callId}`);
+
+      const call = await this.callModel
+        .findById(callId)
+        .select("transcript")
+        .exec();
+
+      if (!call) {
+        this.logger.warn(`⚠️ Call not found: ${callId}`);
+        return {
+          success: false,
+          message: "Call not found",
+        };
+      }
+
+      const transcripts = call.transcript || [];
+
+      this.logger.log(
+        `📝 Found ${transcripts.length} transcripts for call ${callId}`
+      );
+
+      return {
+        success: true,
+        callId: callId,
+        transcripts: transcripts,
+        transcriptCount: transcripts.length,
+      };
+    } catch (error) {
+      this.logger.error(`❌ Error getting call transcripts: ${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Get call analytics
+   */
+  async getCallAnalytics(timeframe: "1h" | "24h" | "7d" | "30d"): Promise<any> {
+    const now = new Date();
+    let startDate: Date;
+
+    switch (timeframe) {
+      case "1h":
+        startDate = new Date(now.getTime() - 60 * 60 * 1000);
+        break;
+      case "24h":
+        startDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+        break;
+      case "7d":
+        startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        break;
+      case "30d":
+        startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        break;
+    }
+
+    // Get database statistics
+    const [totalCalls, completedCalls, failedCalls, inProgressCalls] =
+      await Promise.all([
+        this.callModel.countDocuments({
+          createdAt: { $gte: startDate },
+        }),
+        this.callModel.countDocuments({
+          status: "completed",
+          completedAt: { $gte: startDate },
+        }),
+        this.callModel.countDocuments({
+          status: "failed",
+          completedAt: { $gte: startDate },
+        }),
+        this.callModel.countDocuments({
+          status: "in_progress",
+        }),
+      ]);
+
+    // Calculate live statistics
+    const liveCalls = Array.from(this.liveCallsMap.values());
+    const liveStats = {
+      active: liveCalls.length,
+      inProgress: liveCalls.filter((call) => call.status === "in_progress")
+        .length,
+      completed: liveCalls.filter((call) => call.status === "completed").length,
+      failed: liveCalls.filter((call) => call.status === "failed").length,
+    };
+
+    return {
+      timeframe,
+      period: {
+        start: startDate.toISOString(),
+        end: now.toISOString(),
+      },
+      database: {
+        total: totalCalls,
+        completed: completedCalls,
+        failed: failedCalls,
+        inProgress: inProgressCalls,
+        successRate:
+          totalCalls > 0 ? Math.round((completedCalls / totalCalls) * 100) : 0,
+      },
+      live: liveStats,
+      memory: {
+        liveCallsCount: this.liveCallsMap.size,
+      },
+    };
+  }
+
+  /**
+   * Fallback method to update call with S3 URL when normal tracking fails
+   */
+  private async fallbackUpdateCallWithS3Url(
+    phoneNumber: string,
+    s3Url: string,
+    roomName?: string
+  ): Promise<void> {
+    try {
+      this.logger.log(
+        `🔄 Fallback: Looking for recent call with phone ${phoneNumber}${roomName ? ` and room ${roomName}` : ""}`
+      );
+
+      // Try multiple strategies to find the call
+      let recentCall: any = null;
+
+      // Strategy 1: Find by room name if provided
+      if (roomName) {
+        const cleanedRoomName = this.cleanRoomName(roomName);
+        recentCall = await this.callModel
+          .findOne({ room: cleanedRoomName })
+          .populate("contact", "phone")
+          .sort({ createdAt: -1 })
+          .exec();
+
+        if (recentCall) {
+          this.logger.log(
+            `🎵 Fallback Strategy 1: Found call by room name: ${cleanedRoomName}`
+          );
+        }
+      }
+
+      // Strategy 2: Find the most recent call with this phone number that doesn't have an S3 URL
+      if (!recentCall) {
+        const calls = await this.callModel
+          .find({
+            $or: [
+              { status: "completed" },
+              { status: "in_progress" },
+              { status: "participant_joined" },
+              { status: "scheduled" },
+            ],
+          })
+          .populate("contact", "phone")
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .exec();
+
+        // Find the first call matching the phone number
+        for (const call of calls) {
+          const contact = call.contact as any;
+          if (contact && contact.phone === phoneNumber && !call.s3Url) {
+            recentCall = call;
+            this.logger.log(
+              `🎵 Fallback Strategy 2: Found call by phone number`
+            );
+            break;
+          }
+        }
+      }
+
+      if (recentCall) {
+        const contact = recentCall.contact as any;
+        this.logger.log(
+          `🎵 Fallback: Found call ${recentCall._id} to update with S3 URL`
+        );
+
+        const updateData: any = {
+          s3Url: s3Url,
+          updatedAt: new Date(),
+        };
+
+        // Only update status and completedAt if not already completed
+        if (recentCall.status !== "completed") {
+          updateData.status = "completed";
+          updateData.completedAt = new Date();
+        }
+
+        // Update room name if not set
+        if (roomName && !recentCall.room) {
+          updateData.room = this.cleanRoomName(roomName);
+        }
+
+        await this.callModel.findByIdAndUpdate(recentCall._id, updateData, {
+          new: true,
+        });
+
+        this.logger.log(
+          `✅ Fallback: Successfully updated call ${recentCall._id} with S3 URL: ${s3Url}`
+        );
+      } else {
+        this.logger.warn(
+          `⚠️ Fallback: No recent call found for phone ${phoneNumber}`
+        );
+      }
+    } catch (error) {
+      this.logger.error(`❌ Fallback update failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * Helper methods
+   */
+  private async findCallByRoomOrPhone(
+    roomName: string,
+    phoneNumber: string
+  ): Promise<CallDocument | null> {
+    try {
+      // First try to find by room name (most specific)
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      const callByRoom = await this.callModel
+        .findOne({
+          room: cleanedRoomName,
+        })
+        .populate("contact", "phone")
+        .exec();
+
+      if (callByRoom) {
+        this.logger.log(`📞 Found call by room name: ${cleanedRoomName}`);
+        return callByRoom;
+      }
+
+      // Fallback to finding by phone number for recent calls
+      const callByPhone = await this.callModel
+        .findOne({
+          $or: [
+            { status: "in_progress" },
+            { status: "scheduled" },
+            { status: "participant_joined" },
+            { status: "audio_connected" },
+            { status: "starting" },
+            { status: "ringing" },
+            { status: "answered" },
+          ],
+        })
+        .populate("contact", "phone")
+        .exec();
+
+      // Check if the found call matches the phone number
+      if (callByPhone) {
+        const contact = callByPhone.contact as any;
+        if (contact && contact.phone === phoneNumber) {
+          this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+          return callByPhone;
+        } else {
+          this.logger.warn(
+            `📞 Found call but phone number doesn't match: ${contact?.phone} != ${phoneNumber}`
+          );
+          return null;
+        }
+      }
+
+      return callByPhone;
+    } catch (error) {
+      this.logger.error(`Error finding call: ${error.message}`);
+      return null;
+    }
+  }
+
+  private async updateDatabaseCall(
+    liveCall: LiveCallData,
+    status: string,
+    errorMessage?: string,
+    s3Url?: string
+  ): Promise<void> {
+    try {
+      // Map tracking statuses to database statuses for the main call record
+      let dbStatus: string;
+      switch (status) {
+        // Initial states
+        case "starting":
+        case "scheduled":
+          dbStatus = "scheduled";
+          break;
+
+        // Connection states
+        case "participant_joined":
+          dbStatus = "participant_joined";
+          break;
+        case "audio_connected":
+          dbStatus = "audio_connected";
+          break;
+        case "in_progress":
+        case "ringing":
+        case "answered":
+          dbStatus = "in_progress";
+          break;
+
+        // Completion states
+        case "completed":
+          dbStatus = "completed";
+          break;
+        case "failed":
+        case "cancelled":
+        case "timeout":
+        case "network_error":
+        case "sip_error":
+        case "busy":
+        case "no_answer":
+        case "invalid_number":
+          dbStatus = "failed";
+          break;
+
+        // Disconnection states
+        case "participant_disconnected":
+        case "session_ended":
+          dbStatus = "participant_disconnected";
+          break;
+
+        default:
+          dbStatus = status; // fallback - use the original status
+          this.logger.warn(
+            `⚠️ Unknown status received: ${status}, using as-is`
+          );
+      }
+
+      const updateData: any = {
+        status: dbStatus,
+        updatedAt: new Date(),
+      };
+
+      // Add S3 URL if provided
+      if (s3Url) {
+        updateData.s3Url = s3Url;
+        this.logger.log(`🎵 Adding S3 URL to call record: ${s3Url}`);
+      }
+
+      if (status === "in_progress" && liveCall.startTime) {
+        const startTime = new Date(liveCall.startTime);
+        if (!isNaN(startTime.getTime())) {
+          updateData.startedAt = startTime;
+        }
+      }
+
+      if (
+        (status === "completed" ||
+          status === "failed" ||
+          status === "participant_disconnected") &&
+        liveCall.endTime
+      ) {
+        const endTime = new Date(liveCall.endTime);
+        if (!isNaN(endTime.getTime())) {
+          updateData.completedAt = endTime;
+
+          if (liveCall.duration) {
+            updateData.duration = liveCall.duration;
+          }
+
+          if (
+            (status === "failed" || status === "participant_disconnected") &&
+            errorMessage
+          ) {
+            updateData.notes = `Failed: ${errorMessage}`;
+          }
+        }
+      }
+
+      this.logger.log(
+        `📊 About to update database call ${liveCall.callId} with data: ${JSON.stringify(updateData)}`
+      );
+
+      // Debug S3 URL in update data
+      if (updateData.s3Url) {
+        this.logger.log(
+          `🎵 S3 URL will be saved to database: ${updateData.s3Url}`
+        );
+      } else {
+        this.logger.log(`⚠️ No S3 URL in update data`);
+      }
+
+      const result = await this.callModel.findByIdAndUpdate(
+        liveCall.callId,
+        updateData,
+        { new: true }
+      );
+
+      if (result) {
+        this.logger.log(
+          `✅ Successfully updated database call ${liveCall.callId} with tracking status: ${status} -> db status: ${dbStatus}`
+        );
+      } else {
+        this.logger.error(
+          `❌ Failed to update database call ${liveCall.callId} - call not found in database`
+        );
+      }
+    } catch (error) {
+      this.logger.error(`❌ Error updating database call: ${error.message}`);
+      this.logger.error(`Stack trace: ${error.stack}`);
+    }
+  }
+
+  /**
+   * Store status log with exact status and timestamp
+   */
+  private async storeStatusLog(
+    callId: string,
+    status: string,
+    timestamp: string,
+    metadata: {
+      roomName?: string;
+      phoneNumber?: string;
+      participantId?: string;
+      duration?: number;
+      errorMessage?: string;
+      metadata?: any;
+      source: string;
+    }
+  ): Promise<void> {
+    try {
+      // Only store if we have a valid call ID (not temp)
+      if (callId.startsWith("temp_")) {
+        return;
+      }
+
+      // Parse and validate timestamp
+      // Handle both ISO string and millisecond timestamps from Python agent
+      let parsedTimestamp: Date;
+      if (typeof timestamp === "string" && /^\d+$/.test(timestamp)) {
+        // Millisecond timestamp as string (from Python agent)
+        parsedTimestamp = new Date(parseInt(timestamp, 10));
+      } else {
+        // ISO string or other format
+        parsedTimestamp = new Date(timestamp);
+      }
+
+      if (isNaN(parsedTimestamp.getTime())) {
+        this.logger.warn(
+          `Invalid timestamp received: ${timestamp}, using current time`
+        );
+        parsedTimestamp = new Date();
+      }
+
+      const statusLog = new this.callStatusLogModel({
+        call: callId,
+        status,
+        timestamp: parsedTimestamp,
+        roomName: metadata.roomName,
+        phoneNumber: metadata.phoneNumber,
+        participantId: metadata.participantId,
+        duration: metadata.duration,
+        errorMessage: metadata.errorMessage,
+        metadata: metadata.metadata,
+        source: metadata.source,
+      });
+
+      await statusLog.save();
+      this.logger.debug(
+        `📝 Stored status log: ${status} for call ${callId} at ${parsedTimestamp.toISOString()}`
+      );
+    } catch (error) {
+      this.logger.error(`Error storing status log: ${error.message}`);
+    }
+  }
+
+  private cleanupCall(roomName: string): void {
+    this.liveCallsMap.delete(roomName);
+
+    // Clean up mapping references
+    for (const [callId, room] of this.callIdToRoomMap.entries()) {
+      if (room === roomName) {
+        this.callIdToRoomMap.delete(callId);
+        break;
+      }
+    }
+
+    for (const [phone, room] of this.phoneToRoomMap.entries()) {
+      if (room === roomName) {
+        this.phoneToRoomMap.delete(phone);
+        break;
+      }
+    }
+
+    this.logger.log(`🧹 Cleaned up tracking data for room: ${roomName}`);
+  }
+
+  private getCallIdByRoom(roomName: string): string | null {
+    const liveCall = this.liveCallsMap.get(roomName);
+    return liveCall ? liveCall.callId : null;
+  }
+
+  private generateTempId(): string {
+    return `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Get status history for a call
+   */
+  async getCallStatusHistory(callId: string): Promise<any[]> {
+    try {
+      const statusLogs = await this.callStatusLogModel
+        .find({ call: callId })
+        .sort({ timestamp: -1 })
+        .lean();
+
+      return statusLogs.map((log) => ({
+        id: log._id,
+        status: log.status,
+        timestamp: log.timestamp,
+        roomName: log.roomName,
+        phoneNumber: log.phoneNumber,
+        participantId: log.participantId,
+        duration: log.duration,
+        errorMessage: log.errorMessage,
+        metadata: log.metadata,
+        source: log.source,
+      }));
+    } catch (error) {
+      this.logger.error(`Error getting status history: ${error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Get status history for a call by room name
+   */
+  async getCallStatusHistoryByRoom(roomName: string): Promise<any[]> {
+    try {
+      const statusLogs = await this.callStatusLogModel
+        .find({ roomName })
+        .sort({ timestamp: -1 })
+        .lean();
+
+      return statusLogs.map((log) => ({
+        id: log._id,
+        status: log.status,
+        timestamp: log.timestamp,
+        roomName: log.roomName,
+        phoneNumber: log.phoneNumber,
+        participantId: log.participantId,
+        duration: log.duration,
+        errorMessage: log.errorMessage,
+        metadata: log.metadata,
+        source: log.source,
+      }));
+    } catch (error) {
+      this.logger.error(
+        `Error getting status history by room: ${error.message}`
+      );
+      return [];
+    }
+  }
+}
