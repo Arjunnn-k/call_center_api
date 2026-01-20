@@ -1,8 +1,7 @@
 # Remote Server Deployment Guide
 
 ## Prerequisites
-- Python 3.8 or higher
-- Node.js and npm
+- Node.js 14 or higher and npm
 - MongoDB running
 - Access to your remote server via SSH
 
@@ -19,35 +18,15 @@ git clone <your-repo-url> 91w_aicallcenter_api
 cd 91w_aicallcenter_api
 ```
 
-### 2. Install Python Dependencies
+### 2. Install Node.js Dependencies
 
-#### Option A: System-wide Installation (Simpler)
 ```bash
-# Install required Python packages
-pip3 install livekit certifi python-dotenv aiohttp
+# Install all required Node.js packages including livekit-server-sdk
+npm install
 
 # Make the script executable
-chmod +x scripts/dispatchAgentCall.py
+chmod +x scripts/dispatchAgentCall.js
 ```
-
-#### Option B: Virtual Environment (Recommended for Production)
-```bash
-# Create virtual environment
-python3 -m venv venv
-
-# Activate virtual environment
-source venv/bin/activate
-
-# Install required packages
-pip install livekit certifi python-dotenv aiohttp
-
-# Deactivate (you can reactivate later if needed)
-deactivate
-```
-
-**If using Option B (venv), update the service:**
-
-Edit `src/call-queue/call-queue.service.ts` line 202:
 
 ```typescript
 // Change from:
@@ -105,11 +84,11 @@ npm run build
 yarn build
 ```
 
-### 6. Test the Python Script
+### 6. Test the Dispatch Script
 
 ```bash
 # Test the dispatch script directly
-python3 scripts/dispatchAgentCall.py \
+node scripts/dispatchAgentCall.js \
   --phone "9625341429" \
   --name "Test User" \
   --gender male \
@@ -210,7 +189,7 @@ sudo systemctl reload nginx
 
 4. **Test script manually:**
    ```bash
-   python3 scripts/dispatchAgentCall.py --phone "1234567890" --name "Test" --gender male --model "Test" --price "₹1000" --city "Test" --agent-name "outbound-caller"
+   node scripts/dispatchAgentCall.js --phone "1234567890" --name "Test" --gender male --model "Test" --price "₹1000" --city "Test" --agent-name "outbound-caller"
    ```
 
 ### API Issues
@@ -265,8 +244,8 @@ pm2 logs ai-caller-api
 # Stop API
 pm2 stop ai-caller-api
 
-# Test Python script
-python3 scripts/dispatchAgentCall.py --phone "XXX" --name "Test" --gender male --model "Test" --price "₹1000" --city "Test" --agent-name "outbound-caller"
+# Test dispatch script
+node scripts/dispatchAgentCall.js --phone "XXX" --name "Test" --gender male --model "Test" --price "₹1000" --city "Test" --agent-name "outbound-caller"
 
 # Check queue status (via API)
 curl http://localhost:6011/api/call-queue/status

@@ -7,115 +7,62 @@ import {
   Param,
   Delete,
   Query,
-  HttpCode,
-  HttpStatus,
-} from '@nestjs/common';
-import { ConversationTemplatesService } from './conversation-templates.service';
-import {
-  CreateConversationDto,
-  UpdateConversationDto,
-  GetConversationByBrandDto,
-} from '../conversations/dto/conversation.dto';
+  UseGuards,
+} from "@nestjs/common";
+import { ConversationTemplatesService } from "./conversation-templates.service";
+import { CreateConversationTemplateDto } from "./dto/create-conversation-template.dto";
+import { UpdateConversationTemplateDto } from "./dto/update-conversation-template.dto";
+import { UploadConversationDto } from "./dto/upload-conversation.dto";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 
-@Controller('conversation-templates')
-// @UseGuards(JwtAuthGuard) // Temporarily disabled for testing
+@Controller("conversation-templates")
+@UseGuards(JwtAuthGuard)
 export class ConversationTemplatesController {
   constructor(
-    private readonly conversationTemplatesService: ConversationTemplatesService,
+    private readonly conversationTemplatesService: ConversationTemplatesService
   ) {}
 
-  @Get('health')
-  health() {
-    return {
-      status: 'ok',
-      message: 'Conversation templates service is running',
-    };
+  @Post()
+  create(@Body() createDto: CreateConversationTemplateDto) {
+    return this.conversationTemplatesService.create(createDto);
   }
 
-  @Post()
-  @HttpCode(HttpStatus.CREATED)
-  async create(@Body() createConversationDto: CreateConversationDto) {
-    return await this.conversationTemplatesService.createConversationTemplate(
-      createConversationDto,
-    );
+  @Post("upload")
+  uploadConversation(@Body() uploadDto: UploadConversationDto) {
+    return this.conversationTemplatesService.uploadConversation(uploadDto);
   }
 
   @Get()
-  async findAll() {
-    return await this.conversationTemplatesService.getAllConversationTemplates();
+  findAll(@Query("brandId") brandId?: string) {
+    return this.conversationTemplatesService.findAll(brandId);
   }
 
-  @Get('search')
-  async search(@Query('q') searchTerm: string, @Query('brand') brand?: string) {
-    return await this.conversationTemplatesService.searchConversationTemplates(
-      searchTerm,
-      brand,
-    );
-  }
-
-  @Get('brand/:brand/active')
-  async getActiveByBrand(@Param('brand') brand: string) {
-    return await this.conversationTemplatesService.getActiveConversationTemplateByBrand(
-      brand,
-    );
-  }
-
-  @Get('brand/:brand')
-  async findByBrand(
-    @Param('brand') brand: string,
-    @Query('isActive') isActive?: boolean,
+  @Get("by-conversation-id/:conversationId")
+  findByConversationId(
+    @Param("conversationId") conversationId: string,
+    @Query("brandId") brandId?: string
   ) {
-    const getConversationByBrandDto: GetConversationByBrandDto = {
-      brand,
-      isActive,
-    };
-    return await this.conversationTemplatesService.getConversationTemplatesByBrand(
-      getConversationByBrandDto,
+    return this.conversationTemplatesService.findByConversationId(
+      parseInt(conversationId, 10),
+      brandId
     );
   }
 
-  @Get('name/:name')
-  async findByName(@Param('name') name: string) {
-    return await this.conversationTemplatesService.getConversationTemplateByName(
-      name,
-    );
+  @Get(":id")
+  findOne(@Param("id") id: string) {
+    return this.conversationTemplatesService.findOne(id);
   }
 
-  @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return await this.conversationTemplatesService.getConversationTemplateById(
-      id,
-    );
-  }
-
-  @Patch(':id')
-  async update(
-    @Param('id') id: string,
-    @Body() updateConversationDto: UpdateConversationDto,
+  @Patch(":id")
+  update(
+    @Param("id") id: string,
+    @Body() updateDto: UpdateConversationTemplateDto
   ) {
-    return await this.conversationTemplatesService.updateConversationTemplate(
-      id,
-      updateConversationDto,
-    );
+    return this.conversationTemplatesService.update(id, updateDto);
   }
 
-  @Patch(':id/activate')
-  async activate(@Param('id') id: string) {
-    return await this.conversationTemplatesService.activateConversationTemplate(
-      id,
-    );
-  }
-
-  @Patch(':id/deactivate')
-  async deactivate(@Param('id') id: string) {
-    return await this.conversationTemplatesService.deactivateConversationTemplate(
-      id,
-    );
-  }
-
-  @Delete(':id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(@Param('id') id: string) {
-    await this.conversationTemplatesService.deleteConversationTemplate(id);
+  @Delete(":id")
+  remove(@Param("id") id: string) {
+    return this.conversationTemplatesService.remove(id);
   }
 }

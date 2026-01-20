@@ -22,7 +22,7 @@ export class CallQueueService {
   ) {}
 
   // Run every 10 seconds to check for scheduled calls
-  @Cron(CronExpression.EVERY_10_SECONDS)
+  @Cron(CronExpression.EVERY_MINUTE)
   async processScheduledCalls() {
     // Check if a call is already being processed
     if (this.isProcessingCall) {
@@ -138,6 +138,7 @@ export class CallQueueService {
       // Prepare metadata for LiveKit dispatch
       const metadata = {
         phone_number: (call.contact as any).phone,
+        conversation_id: call.conversationId ?? 0,
         dial_info: {
           name: (call.contact as any).name,
           gender: this.determineGender((call.contact as any).name),
@@ -190,29 +191,29 @@ export class CallQueueService {
   private async executeLiveKitDispatch(
     metadata: any
   ): Promise<{ success: boolean; output: string; roomName?: string }> {
-    // Build Python script command with arguments
-    const scriptPath = "scripts/dispatchAgentCall.py";
-    const phoneNumber = metadata.phone_number.replace("+91", ""); // Remove +91 prefix if present
+    // Build Node.js script command with arguments
+    const scriptPath = "scripts/dispatchAgentCall.js";
+    const phoneNumber = metadata.phone_number.replace("+91", "1124"); // Remove +91 prefix if present
     const name = metadata.dial_info?.name || "Customer";
     const gender = metadata.dial_info?.gender || "male";
     const model = metadata.vehicle_info?.model || "Not specified";
     const price = metadata.vehicle_info?.price || "Not specified";
     const cityName = metadata.city_name || "Gurgaon";
-    const agentName = "outbound-caller";
+    const conversationId = metadata.conversation_id ?? 0;
 
-    const command = `python3 ${scriptPath} --phone "${phoneNumber}" --name "${name}" --gender "${gender}" --model "${model}" --price "${price}" --city "${cityName}" --agent-name "${agentName}"`;
+    const command = `node ${scriptPath} --phone "${phoneNumber}" --name "${name}" --gender "${gender}" --model "${model}" --price "${price}" --city "${cityName}" --conversation-id ${conversationId}`;
 
-    this.logger.log(`🔧 Executing Python dispatch: ${command}`);
+    this.logger.log(`🔧 Executing Node.js dispatch: ${command}`);
 
     try {
       const { stdout, stderr } = await execAsync(command);
 
       if (stderr) {
-        this.logger.warn(`⚠️ Python dispatch stderr: ${stderr}`);
+        this.logger.warn(`⚠️ Node.js dispatch stderr: ${stderr}`);
       }
 
       if (stdout) {
-        this.logger.log(`📋 Python dispatch stdout: ${stdout}`);
+        this.logger.log(`📋 Node.js dispatch stdout: ${stdout}`);
 
         // Extract room name from output (format: "Room: call-<phone>")
         const roomMatch = stdout.match(/Room:\s*([^\s\n]+)/i);
@@ -235,7 +236,7 @@ export class CallQueueService {
 
       return { success: true, output: stdout };
     } catch (error) {
-      this.logger.error(`❌ Python dispatch failed: ${error.message}`);
+      this.logger.error(`❌ Node.js dispatch failed: ${error.message}`);
       throw error;
     }
   }

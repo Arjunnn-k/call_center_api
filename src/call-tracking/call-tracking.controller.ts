@@ -110,6 +110,9 @@ export interface LiveCallData {
   lastUpdate: Date;
   conversationCount: number;
   latestConversation?: any;
+  responseApiTools?: any[];
+  analytics?: any;
+  templateProcessing?: any;
 }
 
 export interface ConversationEntry {

@@ -6,6 +6,7 @@ import { CallQueuesController } from './call-queues.controller';
 import { Call, CallSchema } from '../entities/call.entity';
 import { CallQueue, CallQueueSchema } from '../entities/call-queue.entity';
 import { Contact, ContactSchema } from '../entities/contact.entity';
+import { AppSettingsModule } from '../app-settings/app-settings.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { Contact, ContactSchema } from '../entities/contact.entity';
       { name: CallQueue.name, schema: CallQueueSchema },
       { name: Contact.name, schema: ContactSchema },
     ]),
+    AppSettingsModule,
   ],
   controllers: [CallsController, CallQueuesController],
   providers: [CallsService],

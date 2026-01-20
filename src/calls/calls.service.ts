@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Call, CallDocument } from '../entities/call.entity';
@@ -6,7 +6,9 @@ import { CallQueue, CallQueueDocument } from '../entities/call-queue.entity';
 import { Contact, ContactDocument } from '../entities/contact.entity';
 import { CreateSingleCallDto } from './dto/create-single-call.dto';
 import { CreateBulkCallQueueDto } from './dto/create-bulk-call-queue.dto';
+import { CreateApiCallDto } from './dto/create-api-call.dto';
 import { UpdateCallStatusDto } from './dto/update-call-status.dto';
+import { AppSettingsService } from '../app-settings/app-settings.service';
 
 @Injectable()
 export class CallsService {
@@ -15,6 +17,7 @@ export class CallsService {
     @InjectModel(CallQueue.name)
     private callQueueModel: Model<CallQueueDocument>,
     @InjectModel(Contact.name) private contactModel: Model<ContactDocument>,
+    private appSettingsService: AppSettingsService,
   ) {}
 
   async createSingleCall(
@@ -22,54 +25,230 @@ export class CallsService {
     userId: string,
     brandId: any,
   ) {
-    // If brandId is an object with a 'buffer' property, convert it to ObjectId
-    let normalizedBrandId = brandId;
-    if (
-      brandId &&
-      typeof brandId === 'object' &&
-      brandId.buffer instanceof Uint8Array
-    ) {
-      normalizedBrandId = new Types.ObjectId(brandId.buffer);
+    try {
+      // If brandId is an object with a 'buffer' property, convert it to ObjectId
+      let normalizedBrandId = brandId;
+      if (
+        brandId &&
+        typeof brandId === 'object' &&
+        brandId.buffer instanceof Uint8Array
+      ) {
+        normalizedBrandId = new Types.ObjectId(brandId.buffer);
+      }
+
+      // brand only needs a string input, so ensure normalizedBrandId is a string
+      if (
+        normalizedBrandId &&
+        typeof normalizedBrandId === 'object' &&
+        normalizedBrandId.toString
+      ) {
+        normalizedBrandId = normalizedBrandId.toString();
+      }
+
+      // Validate contactId
+      if (!createSingleCallDto.contactId) {
+        throw new BadRequestException('Contact ID is required');
+      }
+
+      // Verify contact exists and belongs to the brand
+      const contact = await this.contactModel.findOne({
+        _id: new Types.ObjectId(createSingleCallDto.contactId),
+        brand: normalizedBrandId,
+        isActive: true,
+      });
+
+      if (!contact) {
+        throw new NotFoundException(
+          `Contact not found with ID: ${createSingleCallDto.contactId} for brand: ${normalizedBrandId}`
+        );
+      }
+
+      // Get default SIP trunk from settings
+      let defaultSipTrunkId: string | null = null;
+      try {
+        defaultSipTrunkId = await this.appSettingsService.getDefaultSipTrunkId();
+      } catch (error: any) {
+        console.error('Error getting default SIP trunk:', error);
+        throw new BadRequestException(
+          'Failed to retrieve SIP trunk configuration. Please check Settings.'
+        );
+      }
+
+      if (!defaultSipTrunkId) {
+        throw new BadRequestException(
+          'No default SIP trunk configured. Please set one in Settings.'
+        );
+      }
+
+      // Convert API tool IDs to ObjectIds if provided
+      const apiToolObjectIds = createSingleCallDto.apiToolIds
+        ? createSingleCallDto.apiToolIds.map(id => new Types.ObjectId(id))
+        : [];
+
+      const call = new this.callModel({
+        contact: new Types.ObjectId(createSingleCallDto.contactId),
+        agent: new Types.ObjectId(userId),
+        brand: new Types.ObjectId(normalizedBrandId),
+        sipTrunk: new Types.ObjectId(defaultSipTrunkId),
+        type: 'single',
+        conversationId: createSingleCallDto.conversationId ?? 0,
+        scheduledAt: createSingleCallDto.scheduledAt
+          ? new Date(createSingleCallDto.scheduledAt)
+          : new Date(),
+        notes: createSingleCallDto.notes,
+        templateId: createSingleCallDto.templateId,
+        apiTools: apiToolObjectIds,
+        status: 'scheduled',
+      });
+
+      await call.save();
+
+      const populatedCall = await this.callModel
+        .findById(call._id)
+        .populate('contact', 'name phone vehicle')
+        .populate('agent', 'name email')
+        .populate('brand', 'name')
+        .populate('apiTools', 'name description trigger')
+        .exec();
+
+      if (!populatedCall) {
+        throw new NotFoundException('Call not found after creation');
+      }
+
+      return populatedCall;
+    } catch (error: any) {
+      // Re-throw NestJS exceptions as-is
+      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+        throw error;
+      }
+      // Wrap other errors
+      console.error('Error in createSingleCall:', error);
+      throw new BadRequestException(
+        `Failed to create call: ${error.message || 'Unknown error'}`
+      );
     }
+  }
 
-    // brand only needs a string input, so ensure normalizedBrandId is a string
-    if (
-      normalizedBrandId &&
-      typeof normalizedBrandId === 'object' &&
-      normalizedBrandId.toString
-    ) {
-      normalizedBrandId = normalizedBrandId.toString();
+  /**
+   * Create a call from API with contact details
+   * This method finds or creates a contact, then creates a call
+   */
+  async createCallFromApi(
+    createApiCallDto: CreateApiCallDto,
+    userId: string,
+    brandId: any,
+  ) {
+    try {
+      // Normalize brandId
+      let normalizedBrandId = brandId;
+      if (
+        brandId &&
+        typeof brandId === 'object' &&
+        brandId.buffer instanceof Uint8Array
+      ) {
+        normalizedBrandId = new Types.ObjectId(brandId.buffer);
+      }
+      if (
+        normalizedBrandId &&
+        typeof normalizedBrandId === 'object' &&
+        normalizedBrandId.toString
+      ) {
+        normalizedBrandId = normalizedBrandId.toString();
+      }
+
+      // Find or create contact
+      let contact = await this.contactModel.findOne({
+        phone: createApiCallDto.contact.phone,
+        brand: normalizedBrandId,
+        isActive: true,
+      });
+
+      if (!contact) {
+        // Create new contact
+        contact = new this.contactModel({
+          name: createApiCallDto.contact.name,
+          phone: createApiCallDto.contact.phone,
+          email: createApiCallDto.contact.email,
+          brand: new Types.ObjectId(normalizedBrandId),
+          source: 'api',
+        });
+        await contact.save();
+      } else {
+        // Update existing contact if new data provided
+        if (createApiCallDto.contact.name && contact.name !== createApiCallDto.contact.name) {
+          contact.name = createApiCallDto.contact.name;
+        }
+        if (createApiCallDto.contact.email && contact.email !== createApiCallDto.contact.email) {
+          contact.email = createApiCallDto.contact.email;
+        }
+        await contact.save();
+      }
+
+      // Get default SIP trunk from settings
+      let defaultSipTrunkId: string | null = null;
+      try {
+        defaultSipTrunkId = await this.appSettingsService.getDefaultSipTrunkId();
+      } catch (error: any) {
+        console.error('Error getting default SIP trunk:', error);
+        throw new BadRequestException(
+          'Failed to retrieve SIP trunk configuration. Please check Settings.',
+        );
+      }
+
+      if (!defaultSipTrunkId) {
+        throw new BadRequestException(
+          'No default SIP trunk configured. Please set one in Settings.',
+        );
+      }
+
+      // Convert API tool IDs to ObjectIds if provided
+      const apiToolObjectIds = createApiCallDto.apiToolIds
+        ? createApiCallDto.apiToolIds.map(id => new Types.ObjectId(id))
+        : [];
+
+      // Create call
+      const call = new this.callModel({
+        contact: contact._id,
+        agent: new Types.ObjectId(userId),
+        brand: new Types.ObjectId(normalizedBrandId),
+        sipTrunk: new Types.ObjectId(defaultSipTrunkId),
+        type: 'single',
+        conversationId: createApiCallDto.conversationId ?? 0,
+        scheduledAt: createApiCallDto.scheduledAt
+          ? new Date(createApiCallDto.scheduledAt)
+          : new Date(),
+        notes: createApiCallDto.notes,
+        templateId: createApiCallDto.templateId,
+        apiTools: apiToolObjectIds,
+        status: 'scheduled',
+      });
+
+      await call.save();
+
+      const populatedCall = await this.callModel
+        .findById(call._id)
+        .populate('contact', 'name phone vehicle email')
+        .populate('agent', 'name email')
+        .populate('brand', 'name')
+        .populate('apiTools', 'name description trigger')
+        .exec();
+
+      if (!populatedCall) {
+        throw new NotFoundException('Call not found after creation');
+      }
+
+      return populatedCall;
+    } catch (error: any) {
+      // Re-throw NestJS exceptions as-is
+      if (error instanceof NotFoundException || error instanceof BadRequestException) {
+        throw error;
+      }
+      // Wrap other errors
+      console.error('Error in createCallFromApi:', error);
+      throw new BadRequestException(
+        `Failed to create call: ${error.message || 'Unknown error'}`,
+      );
     }
-    // Verify contact exists and belongs to the brand
-    const contact = await this.contactModel.findOne({
-      _id: new Types.ObjectId(createSingleCallDto.contactId),
-      brand: normalizedBrandId,
-      isActive: true,
-    });
-
-    if (!contact) {
-      throw new NotFoundException('Contact not found');
-    }
-
-    const call = new this.callModel({
-      contact: new Types.ObjectId(createSingleCallDto.contactId),
-      agent: new Types.ObjectId(userId),
-      brand: new Types.ObjectId(normalizedBrandId),
-      type: 'single',
-      scheduledAt: createSingleCallDto.scheduledAt
-        ? new Date(createSingleCallDto.scheduledAt)
-        : new Date(),
-      notes: createSingleCallDto.notes,
-      status: 'scheduled',
-    });
-
-    await call.save();
-
-    return this.callModel
-      .findById(call._id)
-      .populate('contact', 'name phone vehicle')
-      .populate('agent', 'name email')
-      .populate('brand', 'name');
   }
 
   async createBulkCallQueue(
@@ -85,6 +264,12 @@ export class CallsService {
       callInterval = 5,
       maxRetries = 3,
     } = createBulkCallQueueDto;
+
+    // Get default SIP trunk from settings
+    const defaultSipTrunkId = await this.appSettingsService.getDefaultSipTrunkId();
+    if (!defaultSipTrunkId) {
+      throw new BadRequestException('No default SIP trunk configured. Please set one in Settings.');
+    }
 
     // Verify contacts exist and belong to the brand
     const contacts = await this.contactModel.find({
@@ -140,7 +325,9 @@ export class CallsService {
       contact: new Types.ObjectId(contactId),
       agent: new Types.ObjectId(userId),
       brand: new Types.ObjectId(brandId),
+      sipTrunk: new Types.ObjectId(defaultSipTrunkId),
       type: 'bulk',
+      conversationId: createBulkCallQueueDto.conversationId ?? 0,
       status: 'scheduled',
       metadata: {
         callQueueId: (callQueue._id as any).toString(),
@@ -177,8 +364,10 @@ export class CallsService {
       status = '',
       type = '',
       agentId = '',
+      conversationId = '',
       startDate = '',
       endDate = '',
+      search = '',
     } = query;
 
     const skip = (Number(page) - 1) * Number(limit);
@@ -189,11 +378,38 @@ export class CallsService {
     if (status) filter.status = status;
     if (type) filter.type = type;
     if (agentId) filter.agent = agentId;
+    if (conversationId !== '') filter.conversationId = Number(conversationId);
 
     if (startDate || endDate) {
       filter.createdAt = {};
       if (startDate) filter.createdAt.$gte = new Date(startDate);
       if (endDate) filter.createdAt.$lte = new Date(endDate);
+    }
+
+    // Add search functionality - search in contact name and phone
+    if (search) {
+      // Escape special regex characters to prevent errors
+      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      
+      // First, find contacts that match the search criteria
+      const matchingContacts = await this.contactModel.find({
+        brand: new Types.ObjectId(brandId),
+        $or: [
+          { name: { $regex: escapedSearch, $options: 'i' } },
+          { phone: { $regex: escapedSearch, $options: 'i' } },
+        ],
+      }).select('_id');
+      
+      // Get array of contact IDs
+      const contactIds = matchingContacts.map(contact => contact._id);
+      
+      // Filter calls by matching contact IDs
+      if (contactIds.length > 0) {
+        filter.contact = { $in: contactIds };
+      } else {
+        // If no contacts match, return empty result
+        filter.contact = { $in: [] };
+      }
     }
 
     const calls = await this.callModel
@@ -411,5 +627,55 @@ export class CallsService {
           }
         : null,
     };
+  }
+
+  /**
+   * Update call with data received from webhook (test endpoint)
+   * Stores webhook data in call.metadata.webhookData
+   */
+  async updateCallFromWebhook(callId: string, webhookData: any) {
+    try {
+      const call = await this.callModel.findById(callId);
+
+      if (!call) {
+        throw new NotFoundException(`Call with ID ${callId} not found`);
+      }
+
+      // Initialize metadata if it doesn't exist
+      if (!call.metadata) {
+        call.metadata = { retryCount: 0, maxRetries: 3 } as any;
+      }
+
+      // Store webhook data with timestamp
+      if (!(call.metadata as any).webhookData) {
+        (call.metadata as any).webhookData = [];
+      }
+
+      (call.metadata as any).webhookData.push({
+        receivedAt: new Date(),
+        data: webhookData,
+      });
+
+      // Also update notes if provided
+      if (webhookData.notes && webhookData.notes.trim()) {
+        call.notes = call.notes
+          ? `${call.notes}\n\n[Webhook Update]: ${webhookData.notes}`
+          : `[Webhook Update]: ${webhookData.notes}`;
+      }
+
+      await call.save();
+
+      return {
+        success: true,
+        message: 'Call updated successfully from webhook',
+        callId: call._id,
+        webhookDataCount: (call.metadata as any).webhookData.length,
+        data: webhookData,
+      };
+    } catch (error: any) {
+      throw new BadRequestException(
+        `Failed to update call from webhook: ${error.message}`,
+      );
+    }
   }
 }

@@ -3,12 +3,18 @@ import {
   IsNotEmpty,
   IsOptional,
   IsDateString,
-} from 'class-validator';
+  IsNumber,
+  IsArray,
+} from "class-validator";
 
 export class CreateSingleCallDto {
   @IsString()
   @IsNotEmpty()
   contactId: string;
+
+  @IsOptional()
+  @IsNumber()
+  conversationId?: number;
 
   @IsOptional()
   @IsDateString()
@@ -17,4 +23,13 @@ export class CreateSingleCallDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  templateId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  apiToolIds?: string[]; // Array of API tool IDs to execute for this call
 }

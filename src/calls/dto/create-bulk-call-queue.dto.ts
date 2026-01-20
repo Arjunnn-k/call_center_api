@@ -17,6 +17,10 @@ export class CreateBulkCallQueueDto {
   @IsString({ each: true })
   contactIds: string[];
 
+  @IsOptional()
+  @IsNumber()
+  conversationId?: number;
+
   @IsDateString()
   startTime: string;
 
@@ -32,4 +36,9 @@ export class CreateBulkCallQueueDto {
   @IsNumber()
   @Min(1)
   maxRetries?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  apiToolIds?: string[]; // Array of API tool IDs to execute for calls in this queue
 }

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Inject, forwardRef } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { Call, CallDocument } from "../entities/call.entity";
@@ -11,6 +11,9 @@ import {
   LiveCallData,
   ConversationEntry,
 } from "./call-tracking.controller";
+import { ResponseTemplatesService } from "../response-templates/response-templates.service";
+import { AnalyticsService } from "../analytics/analytics.service";
+import { ApiToolsService } from "../api-tools/api-tools.service";
 
 @Injectable()
 export class CallTrackingService {
@@ -24,7 +27,13 @@ export class CallTrackingService {
   constructor(
     @InjectModel(Call.name) private callModel: Model<CallDocument>,
     @InjectModel(CallStatusLog.name)
-    private callStatusLogModel: Model<CallStatusLogDocument>
+    private callStatusLogModel: Model<CallStatusLogDocument>,
+    @Inject(forwardRef(() => ResponseTemplatesService))
+    private responseTemplatesService: ResponseTemplatesService,
+    @Inject(forwardRef(() => AnalyticsService))
+    private analyticsService: AnalyticsService,
+    @Inject(forwardRef(() => ApiToolsService))
+    private apiToolsService: ApiToolsService
   ) {}
 
   /**
@@ -276,7 +285,9 @@ export class CallTrackingService {
         return {
           callId: callId,
           roomName:
-            statusHistory.length > 0 ? statusHistory[0].roomName || "" : "",
+            statusHistory.length > 0
+              ? statusHistory[0].roomName || ""
+              : dbCall.room || "",
           phoneNumber: phoneNumber,
           status: latestStatus,
           startTime: dbCall.startedAt,
@@ -285,6 +296,10 @@ export class CallTrackingService {
           lastUpdate:
             (dbCall as any).updatedAt || new Date((dbCall as any).createdAt),
           conversationCount: 0,
+          // Include responseApiTools and analytics for dashboard display
+          responseApiTools: dbCall.responseApiTools || [],
+          analytics: dbCall.analytics || {},
+          templateProcessing: (dbCall as any).templateProcessing || null,
         };
       }
     } catch (error) {
@@ -296,6 +311,7 @@ export class CallTrackingService {
 
   /**
    * Get conversation history from call document
+   * Checks both call.transcript and call.templateProcessing.transcription
    */
   async getCallConversationFromDB(callId: string): Promise<any[]> {
     try {
@@ -306,6 +322,23 @@ export class CallTrackingService {
         return [];
       }
 
+      // First, try to get conversation from templateProcessing.transcription (callinsights)
+      if (call.templateProcessing?.transcription) {
+        const callinsightsTranscription = call.templateProcessing.transcription;
+        const conversation =
+          this.convertCallinsightsTranscriptionToConversation(
+            callinsightsTranscription
+          );
+
+        if (conversation.length > 0) {
+          this.logger.log(
+            `✅ Found ${conversation.length} messages from callinsights transcription for call ${callId}`
+          );
+          return conversation;
+        }
+      }
+
+      // Fallback to call.transcript if no callinsights transcription
       // Only return the first transcript entry if there are duplicates
       // The transcript array may contain duplicate entries; deduplicate by string value
       if (Array.isArray(call.transcript) && call.transcript.length > 1) {
@@ -317,6 +350,175 @@ export class CallTrackingService {
       return call.transcript?.slice(1) || [];
     } catch (error) {
       this.logger.error(`Error getting conversation from DB: ${error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Convert callinsights transcription format to conversation format
+   * Callinsights transcription is an array of objects with model and transcript
+   * We ONLY use "Merged Transcript" - ignore all other transcripts
+   */
+  private convertCallinsightsTranscriptionToConversation(
+    transcription: any
+  ): any[] {
+    try {
+      if (!transcription) {
+        return [];
+      }
+
+      // If transcription is an array (multiple models)
+      if (Array.isArray(transcription)) {
+        // ONLY use "Merged Transcript" - ignore all others
+        const mergedTranscript = transcription.find(
+          (t: any) => t.model === "Merged Transcript"
+        );
+
+        if (!mergedTranscript) {
+          this.logger.warn(
+            `No "Merged Transcript" found in transcription array. Available models: ${transcription.map((t: any) => t.model).join(", ")}`
+          );
+          return [];
+        }
+
+        if (!mergedTranscript.transcript) {
+          this.logger.warn(`Merged Transcript found but transcript is empty`);
+          return [];
+        }
+
+        this.logger.log(
+          `✅ Using Merged Transcript for conversation (${transcription.length} total transcripts available)`
+        );
+
+        return this.parseTranscriptToConversation(mergedTranscript.transcript);
+      }
+
+      // If transcription is a single object
+      if (typeof transcription === "object" && transcription.transcript) {
+        return this.parseTranscriptToConversation(transcription.transcript);
+      }
+
+      // If transcription is a string
+      if (typeof transcription === "string") {
+        return [
+          {
+            timestamp: new Date(),
+            speaker: "agent",
+            message: transcription,
+          },
+        ];
+      }
+
+      return [];
+    } catch (error) {
+      this.logger.error(
+        `Error converting callinsights transcription: ${error.message}`
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Parse transcript (JSON array or string) to conversation format
+   * Returns array of objects with: {id, timestamp, speaker, message, intent?, confidence?, metadata?}
+   */
+  private parseTranscriptToConversation(transcript: any): any[] {
+    try {
+      // If transcript is an array of objects with speaker and text
+      if (Array.isArray(transcript)) {
+        return transcript
+          .filter((item: any) => item && (item.text || item.message)) // Filter out empty items
+          .map((item: any, index: number) => {
+            // Determine speaker
+            const speakerRaw = item.speaker?.toLowerCase() || "";
+            const speaker =
+              speakerRaw === "agent" ||
+              speakerRaw === "assistant" ||
+              speakerRaw === "ai"
+                ? "agent"
+                : "customer";
+
+            // Get message text
+            const message = item.text || item.message || String(item);
+
+            // Get timestamp
+            let timestamp: Date;
+            if (item.timestamp) {
+              timestamp = new Date(item.timestamp);
+            } else if (item.start_time || item.startTime) {
+              timestamp = new Date(item.start_time || item.startTime);
+            } else {
+              // Estimate timestamp based on position
+              timestamp = new Date(
+                Date.now() - (transcript.length - index) * 1000
+              );
+            }
+
+            return {
+              id: item.id || `msg-${index}-${Date.now()}`,
+              timestamp: timestamp.toISOString(),
+              speaker: speaker,
+              message: message,
+              intent: item.intent,
+              confidence: item.confidence,
+              metadata: item.metadata,
+            };
+          });
+      }
+
+      // If transcript is a string, try to parse it as JSON first
+      if (typeof transcript === "string") {
+        try {
+          const parsed = JSON.parse(transcript);
+          if (Array.isArray(parsed)) {
+            return this.parseTranscriptToConversation(parsed);
+          }
+        } catch {
+          // Not JSON, treat as plain text
+        }
+
+        // Split by lines and try to identify speaker
+        const lines = transcript.split("\n").filter((line) => line.trim());
+        if (lines.length > 1) {
+          return lines.map((line, index) => {
+            const lineLower = line.toLowerCase();
+            const speaker =
+              lineLower.includes("agent") ||
+              lineLower.includes("assistant") ||
+              lineLower.includes("ai:")
+                ? "agent"
+                : "customer";
+
+            // Remove speaker prefix if present
+            const message = line
+              .replace(/^(agent|assistant|ai|customer|user):\s*/i, "")
+              .trim();
+
+            return {
+              id: `msg-${index}-${Date.now()}`,
+              timestamp: new Date(
+                Date.now() - (lines.length - index) * 1000
+              ).toISOString(),
+              speaker: speaker,
+              message: message || line,
+            };
+          });
+        }
+
+        // Single string message
+        return [
+          {
+            id: `msg-0-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            speaker: "agent",
+            message: transcript,
+          },
+        ];
+      }
+
+      return [];
+    } catch (error) {
+      this.logger.error(`Error parsing transcript: ${error.message}`);
       return [];
     }
   }
@@ -1168,6 +1370,56 @@ export class CallTrackingService {
       if (s3Url) {
         updateData.s3Url = s3Url;
         this.logger.log(`🎵 Adding S3 URL to call record: ${s3Url}`);
+
+        // If call is already completed, trigger transcription and analytics
+        // This handles the case where S3 URL is added after status is already "completed"
+        if (dbStatus === "completed" || status === "completed") {
+          // Fetch the call to check current state
+          const existingCall = await this.callModel
+            .findById(liveCall.callId)
+            .exec();
+
+          if (existingCall) {
+            // Queue for transcription and analytics if not already processed
+            if (
+              !existingCall.analytics ||
+              existingCall.analytics.status !== "completed"
+            ) {
+              // Use updateOne to avoid validation issues with required fields
+              await this.callModel.updateOne(
+                { _id: liveCall.callId },
+                {
+                  $set: {
+                    "analytics.status": "pending",
+                    "analytics.queuedAt": new Date(),
+                  },
+                }
+              );
+              this.logger.log(
+                `✅ Queued completed call ${liveCall.callId} for transcription and analytics processing`
+              );
+            }
+
+            // If call has a template, trigger template processing
+            if (
+              existingCall.templateId &&
+              !existingCall.templateProcessing?.callinsightsCallId
+            ) {
+              this.logger.log(
+                `🔄 S3 URL added to completed call ${liveCall.callId} with template ${existingCall.templateId}. Triggering template processing...`
+              );
+              this.processTemplateForCall(
+                liveCall.callId,
+                existingCall.templateId,
+                s3Url
+              ).catch((error) => {
+                this.logger.error(
+                  `❌ Failed to process template for call ${liveCall.callId}: ${error.message}`
+                );
+              });
+            }
+          }
+        }
       }
 
       if (status === "in_progress" && liveCall.startTime) {
@@ -1223,6 +1475,66 @@ export class CallTrackingService {
         this.logger.log(
           `✅ Successfully updated database call ${liveCall.callId} with tracking status: ${status} -> db status: ${dbStatus}`
         );
+
+        // If call is completed with S3 URL, always send to callinsights for transcription
+        // After transcription completes, API tools will be triggered automatically
+        if (status === "completed" && (result.s3Url || s3Url)) {
+          const finalS3Url = result.s3Url || s3Url;
+          if (finalS3Url) {
+            // Check if transcription already exists
+            const hasExistingTranscription =
+              result.templateProcessing?.transcription &&
+              (Array.isArray(result.templateProcessing.transcription)
+                ? result.templateProcessing.transcription.length > 0
+                : true);
+
+            if (hasExistingTranscription) {
+              this.logger.log(
+                `✅ Call ${liveCall.callId} already has transcription. Skipping transcription and triggering API tools directly...`
+              );
+
+              // Transcription already exists, trigger API tools directly
+              this.apiToolsService
+                .executeToolsForTrigger(String(liveCall.callId), "call.end")
+                .catch((error) => {
+                  this.logger.error(
+                    `❌ Failed to execute API tools for call ${liveCall.callId}: ${error.message}`
+                  );
+                });
+            } else {
+              this.logger.log(
+                `🔄 Call ${liveCall.callId} is completed with S3 URL. Sending to callinsights for transcription...`
+              );
+
+              // Always send to callinsights for transcription
+              // If templateId exists, use it; otherwise use transcription-only endpoint
+              if (result.templateId) {
+                // Process with template (includes transcription)
+                // After transcription completes, API tools will be triggered
+                this.processTemplateForCall(
+                  liveCall.callId,
+                  result.templateId,
+                  finalS3Url
+                ).catch((error) => {
+                  this.logger.error(
+                    `❌ Failed to process template for call ${liveCall.callId}: ${error.message}`
+                  );
+                });
+              } else {
+                // No template - use transcription-only endpoint
+                this.processForTranscriptionOnly(
+                  liveCall.callId,
+                  finalS3Url,
+                  result.contact ? (result.contact as any)?.phone : undefined
+                ).catch((error) => {
+                  this.logger.error(
+                    `❌ Failed to process transcription for call ${liveCall.callId}: ${error.message}`
+                  );
+                });
+              }
+            }
+          }
+        }
       } else {
         this.logger.error(
           `❌ Failed to update database call ${liveCall.callId} - call not found in database`
@@ -1232,6 +1544,232 @@ export class CallTrackingService {
       this.logger.error(`❌ Error updating database call: ${error.message}`);
       this.logger.error(`Stack trace: ${error.stack}`);
     }
+  }
+
+  /**
+   * Process call for transcription only (without template)
+   * After transcription completes, trigger API tools
+   */
+  private async processForTranscriptionOnly(
+    callId: string,
+    s3Url: string,
+    phoneNumber?: string
+  ): Promise<void> {
+    try {
+      this.logger.log(
+        `🚀 Processing call ${callId} for transcription only (no template) using S3 URL: ${s3Url}`
+      );
+
+      // Initialize transcription processing
+      const call = await this.callModel.findById(callId);
+      if (!call) {
+        throw new Error(`Call ${callId} not found`);
+      }
+
+      // Use updateOne to avoid validation issues with required fields
+      await this.callModel.updateOne(
+        { _id: callId },
+        {
+          $set: {
+            "templateProcessing.processingStatus": "pending",
+          },
+        }
+      );
+
+      // Call callinsights transcription-only endpoint via response templates service
+      // We'll need to add a method to ResponseTemplatesService to expose this
+      const result =
+        await this.responseTemplatesService.processForTranscriptionOnly(
+          callId,
+          s3Url,
+          phoneNumber
+        );
+
+      // Update call with processing info using updateOne to avoid validation issues
+      await this.callModel.updateOne(
+        { _id: callId },
+        {
+          $set: {
+            "templateProcessing.callinsightsCallId": result.callDetailsId,
+            "templateProcessing.processingStatus": result.processingStatus,
+          },
+        }
+      );
+
+      this.logger.log(
+        `✅ Successfully triggered transcription processing for call ${callId}. Polling for completion...`
+      );
+
+      // Poll for transcription completion and trigger API tools when done
+      this.pollForTranscriptionAndTriggerApiTools(callId).catch((error) => {
+        this.logger.error(
+          `❌ Error polling transcription for call ${callId}: ${error.message}`
+        );
+      });
+    } catch (error: any) {
+      this.logger.error(
+        `❌ Error processing transcription for call ${callId}: ${error.message}`
+      );
+      // Don't throw - we don't want to fail the status update if transcription processing fails
+    }
+  }
+
+  /**
+   * Process call with template from callinsights API
+   * After transcription completes, trigger API tools
+   */
+  private async processTemplateForCall(
+    callId: string,
+    templateId: string,
+    s3Url: string
+  ): Promise<void> {
+    try {
+      this.logger.log(
+        `🚀 Processing call ${callId} with template ${templateId} using S3 URL: ${s3Url}`
+      );
+
+      await this.responseTemplatesService.processCallWithTemplate(
+        callId,
+        templateId
+      );
+
+      this.logger.log(
+        `✅ Successfully triggered template processing for call ${callId}. Polling for transcription completion...`
+      );
+
+      // Poll for transcription completion and trigger API tools when done
+      this.pollForTranscriptionAndTriggerApiTools(callId).catch((error) => {
+        this.logger.error(
+          `❌ Error polling transcription for call ${callId}: ${error.message}`
+        );
+      });
+    } catch (error: any) {
+      this.logger.error(
+        `❌ Error processing template for call ${callId}: ${error.message}`
+      );
+      // Don't throw - we don't want to fail the status update if template processing fails
+    }
+  }
+
+  /**
+   * Poll callinsights for transcription completion and trigger API tools when done
+   */
+  private async pollForTranscriptionAndTriggerApiTools(
+    callId: string
+  ): Promise<void> {
+    const maxAttempts = 60; // Poll for up to 5 minutes (60 * 5 seconds)
+    let attempts = 0;
+
+    const pollInterval = setInterval(async () => {
+      attempts++;
+      try {
+        const call = await this.callModel.findById(callId);
+        if (!call || !call.templateProcessing?.callinsightsCallId) {
+          if (attempts >= 10) {
+            // Wait a bit for callinsights call ID to be set
+            clearInterval(pollInterval);
+            this.logger.warn(
+              `⏱️ Call ${callId} does not have callinsights call ID after ${attempts} attempts`
+            );
+          }
+          return;
+        }
+
+        // Check if this is transcription-only (no templateId) or template-based
+        const isTranscriptionOnly = !call.templateProcessing?.templateId;
+
+        let status: any;
+        if (isTranscriptionOnly) {
+          // Use transcription-only status endpoint
+          status =
+            await this.responseTemplatesService.getTranscriptionStatus(callId);
+          this.logger.log(
+            `📊 Poll attempt ${attempts}/${maxAttempts} for call ${callId} (transcription-only): status=${status.status}, processingStatus=${status.processingStatus}, hasTranscription=${!!status.transcription}`
+          );
+        } else {
+          // Use template-based status endpoint
+          status =
+            await this.responseTemplatesService.getCallProcessingStatus(callId);
+          this.logger.log(
+            `📊 Poll attempt ${attempts}/${maxAttempts} for call ${callId} (template-based): processingStatus=${status.processingStatus}, hasTranscription=${!!status.transcription}`
+          );
+        }
+
+        // Check if transcription is complete
+        // status.status === 1 means completed (from call processing API)
+        // status.processingStatus === "completed" means completed (from template processing API)
+        // If transcription exists, treat as completed even if status is 0
+        const hasTranscription =
+          status.transcription &&
+          (Array.isArray(status.transcription)
+            ? status.transcription.length > 0
+            : true);
+
+        const isCompleted =
+          hasTranscription ||
+          status.status === 1 ||
+          status.processingStatus === "completed";
+
+        if (isCompleted) {
+          clearInterval(pollInterval);
+          this.logger.log(
+            `✅ Transcription completed for call ${callId} (status: ${status.status}, processingStatus: ${status.processingStatus}). Triggering API tools...`
+          );
+
+          // Update call with transcription data if available
+          // Filter to only store Merged Transcript
+          if (status.transcription) {
+            let filteredTranscription = status.transcription;
+            if (Array.isArray(status.transcription)) {
+              const mergedTranscript = status.transcription.find(
+                (t: any) => t.model === "Merged Transcript"
+              );
+              if (mergedTranscript) {
+                filteredTranscription = [mergedTranscript];
+              }
+            }
+
+            // Use updateOne to avoid validation issues with required fields
+            await this.callModel.updateOne(
+              { _id: call._id },
+              {
+                $set: {
+                  "templateProcessing.transcription": filteredTranscription,
+                  "templateProcessing.analytics": status.analytics,
+                },
+              }
+            );
+          }
+
+          // Trigger API tools after transcription completes
+          // API tools will extract values from transcript using ChatGPT and make API calls
+          this.apiToolsService
+            .executeToolsForTrigger(String(callId), "call.end")
+            .catch((error) => {
+              this.logger.error(
+                `Failed to execute API tools after transcription: ${error.message}`
+              );
+            });
+        } else if (status.processingStatus === "failed") {
+          clearInterval(pollInterval);
+          this.logger.error(
+            `❌ Transcription failed for call ${callId}: ${status.error || "Unknown error"}`
+          );
+        } else if (attempts >= maxAttempts) {
+          clearInterval(pollInterval);
+          this.logger.warn(
+            `⏱️ Transcription polling timeout for call ${callId} after ${maxAttempts} attempts`
+          );
+        }
+      } catch (error: any) {
+        this.logger.error(
+          `Error polling transcription status for call ${callId}: ${error.message}`
+        );
+        if (attempts >= maxAttempts) {
+          clearInterval(pollInterval);
+        }
+      }
+    }, 5000); // Poll every 5 seconds
   }
 
   /**
