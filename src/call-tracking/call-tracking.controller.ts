@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { CallTrackingService } from './call-tracking.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { TranscriptDto, TranscriptResponseDto, BatchTranscriptDto, BatchTranscriptResponseDto } from './dto/transcript.dto';
+import { TranscriptDto, TranscriptResponseDto, BatchTranscriptDto, BatchTranscriptResponseDto, LlmLogsDto } from './dto/transcript.dto';
 import {
   IsString,
   IsNotEmpty,
@@ -412,6 +412,19 @@ export class CallTrackingController {
     return {
       success: true,
       data: analytics,
+    };
+  }
+
+  @Post('llm-logs')
+  async saveLlmLogs(@Body() body: LlmLogsDto) {
+    console.log('Received LLM logs:', body);
+    const result = await this.callTrackingService.saveLlmHttpLogs(body);
+    return {
+      success: result.success,
+      callId: result.callId,
+      savedCount: result.savedCount,
+      message: result.message,
+      timestamp: new Date().toISOString(),
     };
   }
 

@@ -34,6 +34,7 @@ async function bootstrap() {
 
   const port = configService.get<number>('port') || 6011;
   await app.listen(port);
+  app
 
   const nodeEnv = configService.get<string>('nodeEnv') || 'development';
   const baseUrl = nodeEnv === 'production'

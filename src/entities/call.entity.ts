@@ -292,6 +292,40 @@ export class Call {
     processedAt?: Date;
     error?: string;
   };
+
+  @Prop({
+    type: [
+      {
+        type: { type: String },
+        tag: { type: String },
+        request_id: { type: String },
+        ts: { type: Number },
+        callId: { type: String },
+        roomName: { type: String },
+        phoneNumber: { type: String },
+        storedAt: { type: Date },
+        baseTimestamp: { type: Date },
+        // LLM-specific fields - these contain the actual request/response data
+        payload: { type: Object },  // For CALL type: contains the LLM request (messages, model, etc.)
+        chunk: { type: Object },     // For CHUNK type: contains the LLM response chunk
+      },
+    ],
+    default: [],
+  })
+  llmLogs?: Array<{
+    type?: string;
+    tag?: string;
+    request_id?: string;
+    ts?: number;
+    callId?: string;
+    roomName?: string;
+    phoneNumber?: string;
+    storedAt?: Date;
+    baseTimestamp?: Date;
+    payload?: any;  // For CALL type: contains the LLM request (messages, model, temperature, etc.)
+    chunk?: any;    // For CHUNK type: contains the LLM response chunk (choices, delta, etc.)
+    [key: string]: any; // Allow additional fields
+  }>;
 }
 
 export const CallSchema = SchemaFactory.createForClass(Call);

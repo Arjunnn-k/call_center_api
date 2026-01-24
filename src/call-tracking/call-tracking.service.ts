@@ -61,6 +61,32 @@ export class CallTrackingService {
   }
 
   /**
+   * Helper function to normalize phone numbers for comparison
+   * Strips all non-digit characters and compares only the numeric part
+   */
+  private normalizePhoneNumber(phone: string): string {
+    if (!phone) return "";
+    // Remove all non-digit characters (spaces, dashes, parentheses, plus signs, etc.)
+    return phone.replace(/\D/g, "");
+  }
+
+  /**
+   * Helper function to compare phone numbers by normalizing them first
+   */
+  private phoneNumbersMatch(phone1: string, phone2: string): boolean {
+    const normalized1 = this.normalizePhoneNumber(phone1);
+    const normalized2 = this.normalizePhoneNumber(phone2);
+
+    // Check if one is a substring of the other (for cases like "+91 12345" vs "12345")
+    // Or if they're exactly equal
+    return (
+      normalized1 === normalized2 ||
+      normalized1.endsWith(normalized2) ||
+      normalized2.endsWith(normalized1)
+    );
+  }
+
+  /**
    * Update call status from LiveKit agent
    */
   async updateCallStatus(statusData: CallStatusUpdateDto): Promise<any> {
@@ -775,6 +801,143 @@ export class CallTrackingService {
     }
   }
 
+    /**
+   * Save raw LLM HTTP logs (CALL / CHUNK records) for a call.
+   * Called from /call-tracking/llm-logs endpoint.
+   */
+  async saveLlmHttpLogs(payload: {
+    roomName: string;
+    phoneNumber: string;
+    logs: any[];
+    timestamp?: string;
+  }): Promise<{
+    success: boolean;
+    callId?: string;
+    savedCount?: number;
+    message?: string;
+  }> {
+    const { roomName, phoneNumber, logs, timestamp } = payload;
+
+    this.logger.log(
+      `🧠 Saving LLM HTTP logs for room=${roomName}, phone=${phoneNumber}, count=${logs?.length || 0}`,
+    );
+
+    if (!logs || !Array.isArray(logs) || logs.length === 0) {
+      this.logger.warn(
+        `⚠️ No logs provided for room=${roomName}, phone=${phoneNumber}`,
+      );
+      return {
+        success: false,
+        message: 'No logs to save',
+      };
+    }
+
+    try {
+      // Reuse your existing room-name cleaning logic
+      const cleanedRoomName = this.cleanRoomName(roomName);
+
+      // Try to find the call using your existing helper
+      const call = await this.findCallByRoomOrPhone(
+        cleanedRoomName,
+        phoneNumber,
+      );
+
+      if (!call) {
+        this.logger.warn(
+          `⚠️ No call found for LLM logs. room=${cleanedRoomName}, phone=${phoneNumber}`,
+        );
+        return {
+          success: false,
+          message: 'Call not found for this room or phone number',
+        };
+      }
+
+      const callId = (call._id as any).toString();
+
+      // Normalize logs a bit: attach callId/room/phone to each record
+      const now = new Date();
+      const baseTimestamp =
+        timestamp && /^\d+$/.test(timestamp)
+          ? new Date(parseInt(timestamp, 10))
+          : timestamp
+          ? new Date(timestamp)
+          : now;
+
+      const logsToPersist = logs.map((log: any) => ({
+        ...log,
+        callId,
+        roomName: cleanedRoomName,
+        phoneNumber,
+        storedAt: new Date(),
+        baseTimestamp,
+      }));
+
+      // Debug: Log sample of what we're about to persist
+      if (logsToPersist.length > 0) {
+        const sampleLog = logsToPersist[0];
+        this.logger.log(
+          `🔍 Sample LLM log to persist (type=${sampleLog.type}):` +
+          ` has payload=${!!sampleLog.payload}, has chunk=${!!sampleLog.chunk}`,
+        );
+
+        // Log the keys to see what fields are present
+        this.logger.log(`🔍 Sample log keys: ${Object.keys(sampleLog).join(', ')}`);
+
+        // Log a truncated version of payload or chunk if present
+        if (sampleLog.payload) {
+          const payloadPreview = JSON.stringify(sampleLog.payload).substring(0, 200);
+          this.logger.log(`🔍 Payload preview: ${payloadPreview}...`);
+        }
+        if (sampleLog.chunk) {
+          const chunkPreview = JSON.stringify(sampleLog.chunk).substring(0, 200);
+          this.logger.log(`🔍 Chunk preview: ${chunkPreview}...`);
+        }
+      }
+
+      // Store under a new field `llmLogs` on the Call document
+      // (Mongoose will happily store this even if not explicitly typed on the schema yet)
+      const result = await this.callModel.findByIdAndUpdate(
+        callId,
+        {
+          $push: {
+            llmLogs: { $each: logsToPersist },
+          },
+        },
+        { new: true },
+      );
+
+      if (!result) {
+        this.logger.error(
+          `❌ Failed to update call ${callId} with LLM logs (call not found on update)`,
+        );
+        return {
+          success: false,
+          message: 'Failed to update call with LLM logs',
+        };
+      }
+
+      this.logger.log(
+        `✅ Stored ${logsToPersist.length} LLM log records for call ${callId}`,
+      );
+
+      return {
+        success: true,
+        callId,
+        savedCount: logsToPersist.length,
+      };
+    } catch (error: any) {
+      this.logger.error(
+        `❌ Error saving LLM logs: ${error.message}`,
+      );
+      this.logger.error(error.stack);
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
+  }
+
+
   /**
    * Update call with batch transcripts
    */
@@ -846,8 +1009,8 @@ export class CallTrackingService {
 
         if (callByPhone) {
           const contact = callByPhone.contact as any;
-          if (contact && contact.phone === phoneNumber) {
-            this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+          if (contact && this.phoneNumbersMatch(contact.phone, phoneNumber)) {
+            this.logger.log(`📞 Found call by phone number: ${contact.phone} matches ${phoneNumber}`);
             call = callByPhone;
           } else {
             call = null;
@@ -976,9 +1139,9 @@ export class CallTrackingService {
         // Find the call with matching phone number
         for (const potentialCall of calls) {
           const contact = potentialCall.contact as any;
-          if (contact && contact.phone === phoneNumber) {
+          if (contact && this.phoneNumbersMatch(contact.phone, phoneNumber)) {
             call = potentialCall;
-            this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+            this.logger.log(`📞 Found call by phone number: ${contact.phone} matches ${phoneNumber}`);
             break;
           }
         }
@@ -1196,10 +1359,10 @@ export class CallTrackingService {
         // Find the first call matching the phone number
         for (const call of calls) {
           const contact = call.contact as any;
-          if (contact && contact.phone === phoneNumber && !call.s3Url) {
+          if (contact && this.phoneNumbersMatch(contact.phone, phoneNumber) && !call.s3Url) {
             recentCall = call;
             this.logger.log(
-              `🎵 Fallback Strategy 2: Found call by phone number`
+              `🎵 Fallback Strategy 2: Found call by phone number: ${contact.phone} matches ${phoneNumber}`
             );
             break;
           }
@@ -1286,12 +1449,15 @@ export class CallTrackingService {
       // Check if the found call matches the phone number
       if (callByPhone) {
         const contact = callByPhone.contact as any;
-        if (contact && contact.phone === phoneNumber) {
-          this.logger.log(`📞 Found call by phone number: ${phoneNumber}`);
+        if (contact && this.phoneNumbersMatch(contact.phone, phoneNumber)) {
+          this.logger.log(
+            `📞 Found call by phone number: ${contact.phone} matches ${phoneNumber}`
+          );
           return callByPhone;
         } else {
           this.logger.warn(
-            `📞 Found call but phone number doesn't match: ${contact?.phone} != ${phoneNumber}`
+            `📞 Found call but phone number doesn't match: ${contact?.phone} != ${phoneNumber} ` +
+            `(normalized: ${this.normalizePhoneNumber(contact?.phone || '')} vs ${this.normalizePhoneNumber(phoneNumber)})`
           );
           return null;
         }
@@ -1658,7 +1824,9 @@ export class CallTrackingService {
     callId: string
   ): Promise<void> {
     const maxAttempts = 60; // Poll for up to 5 minutes (60 * 5 seconds)
+    const maxConsecutiveErrors = 5; // Stop after 5 consecutive errors
     let attempts = 0;
+    let consecutiveErrors = 0;
 
     const pollInterval = setInterval(async () => {
       attempts++;
@@ -1761,10 +1929,25 @@ export class CallTrackingService {
             `⏱️ Transcription polling timeout for call ${callId} after ${maxAttempts} attempts`
           );
         }
+
+        // Reset consecutive errors on success
+        consecutiveErrors = 0;
       } catch (error: any) {
+        consecutiveErrors++;
         this.logger.error(
-          `Error polling transcription status for call ${callId}: ${error.message}`
+          `Error polling transcription status for call ${callId} (attempt ${attempts}, consecutive errors: ${consecutiveErrors}): ${error.message}`
         );
+
+        // Stop polling after too many consecutive errors (likely API is down or broken)
+        if (consecutiveErrors >= maxConsecutiveErrors) {
+          clearInterval(pollInterval);
+          this.logger.error(
+            `❌ Stopping transcription polling for call ${callId} after ${maxConsecutiveErrors} consecutive errors. ` +
+            `Callinsights API may be unavailable or misconfigured.`
+          );
+          return;
+        }
+
         if (attempts >= maxAttempts) {
           clearInterval(pollInterval);
         }

@@ -378,11 +378,24 @@ export class CallinsightsIntegrationService {
       );
 
       if (error.response) {
+        // Log the full response for debugging
+        this.logger.error(
+          `Callinsights API response data: ${JSON.stringify(error.response.data)}`
+        );
+
         if (error.response.status === 404) {
           throw new Error("Processing record not found");
         }
+
+        // Extract error message more safely
+        const errorMsg =
+          error.response.data?.message ||
+          error.response.data?.error ||
+          JSON.stringify(error.response.data) ||
+          error.response.statusText;
+
         throw new Error(
-          `Callinsights API error: ${error.response.status} - ${error.response.data?.message || error.response.statusText}`
+          `Callinsights API error: ${error.response.status} - ${errorMsg}`
         );
       }
 

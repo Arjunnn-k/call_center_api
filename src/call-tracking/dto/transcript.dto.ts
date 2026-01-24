@@ -76,6 +76,20 @@ export class BatchTranscriptDto {
   transcripts: TranscriptEntryDto[];
 }
 
+export class LlmLogsDto {
+  @IsString()
+  roomName: string;
+
+  @IsString()
+  phoneNumber: string;
+
+  @IsArray()
+  logs: any[]; // you can refine this later
+
+  @IsString()
+  timestamp: string;
+}
+
 export class BatchTranscriptResponseDto {
   success: boolean;
   message: string;
