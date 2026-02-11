@@ -6,7 +6,14 @@ import {
   Param,
   UseGuards,
   Query,
+  UseInterceptors,
+  UploadedFile,
+  ParseFilePipe,
+  MaxFileSizeValidator,
+  Logger,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
 import { CallTrackingService } from './call-tracking.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TranscriptDto, TranscriptResponseDto, BatchTranscriptDto, BatchTranscriptResponseDto, LlmLogsDto } from './dto/transcript.dto';
@@ -426,6 +433,76 @@ export class CallTrackingController {
       message: result.message,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Upload LLM logs as a file (supports gzip compression)
+   * Replaces the JSON-based llm-logs endpoint for large log files
+   */
+  @Post('llm-logs/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: './uploads/llm-logs',
+        filename: (req, file, cb) => {
+          // Generate unique filename
+          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          const ext = file.originalname.split('.').pop();
+          cb(null, `llm-logs-${uniqueSuffix}.${ext}`);
+        },
+      }),
+      limits: {
+        fileSize: 50 * 1024 * 1024, // 50MB max
+      },
+    }),
+  )
+  async uploadLlmLogsFile(
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new MaxFileSizeValidator({ maxSize: 50 * 1024 * 1024 }), // 50MB
+        ],
+        fileIsRequired: true,
+      }),
+    )
+    file: Express.Multer.File,
+    @Body('roomName') roomName: string,
+    @Body('phoneNumber') phoneNumber: string,
+    @Body('compressed') compressed: string,
+    @Body('timestamp') timestamp: string,
+  ) {
+    const logger = new Logger('CallTrackingController');
+
+    try {
+      logger.log(
+        `📤 Received LLM log file upload: ${file.originalname} (${file.size} bytes)`,
+      );
+
+      const isCompressed = compressed === 'true';
+
+      const result = await this.callTrackingService.processLlmLogFile({
+        filePath: file.path,
+        roomName,
+        phoneNumber,
+        compressed: isCompressed,
+        timestamp,
+      });
+
+      return {
+        success: true,
+        callId: result.callId,
+        savedCount: result.savedCount,
+        message: 'LLM logs processed successfully',
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      logger.error(`Error processing LLM log file: ${error.message}`);
+      return {
+        success: false,
+        error: error.message,
+        timestamp: new Date().toISOString(),
+      };
+    }
   }
 
   /**

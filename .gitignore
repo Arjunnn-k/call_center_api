@@ -51,3 +51,6 @@ test/
 test-contacts.csv
 test-contacts.xlsx
 
+
+# Uploaded files
+uploads/

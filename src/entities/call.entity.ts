@@ -294,38 +294,48 @@ export class Call {
   };
 
   @Prop({
-    type: [
-      {
-        type: { type: String },
-        tag: { type: String },
-        request_id: { type: String },
-        ts: { type: Number },
-        callId: { type: String },
-        roomName: { type: String },
-        phoneNumber: { type: String },
-        storedAt: { type: Date },
-        baseTimestamp: { type: Date },
-        // LLM-specific fields - these contain the actual request/response data
-        payload: { type: Object },  // For CALL type: contains the LLM request (messages, model, etc.)
-        chunk: { type: Object },     // For CHUNK type: contains the LLM response chunk
+    type: {
+      metadata: {
+        type: {
+          callId: { type: String },
+          roomName: { type: String },
+          phoneNumber: { type: String },
+          tag: { type: String },
+          storedAt: { type: Date },
+          totalEntries: { type: Number },
+        },
       },
-    ],
-    default: [],
+      entries: {
+        type: [
+          {
+            type: { type: String },  // "CALL" or "CHUNK"
+            rid: { type: String },   // request_id (shortened)
+            ts: { type: Number },    // timestamp
+            payload: { type: Object },  // For CALL type: contains the LLM request
+            chunk: { type: Object },    // For CHUNK type: contains the LLM response
+          },
+        ],
+      },
+    },
+    default: { metadata: {}, entries: [] },
   })
-  llmLogs?: Array<{
-    type?: string;
-    tag?: string;
-    request_id?: string;
-    ts?: number;
-    callId?: string;
-    roomName?: string;
-    phoneNumber?: string;
-    storedAt?: Date;
-    baseTimestamp?: Date;
-    payload?: any;  // For CALL type: contains the LLM request (messages, model, temperature, etc.)
-    chunk?: any;    // For CHUNK type: contains the LLM response chunk (choices, delta, etc.)
-    [key: string]: any; // Allow additional fields
-  }>;
+  llmLogs?: {
+    metadata?: {
+      callId?: string;
+      roomName?: string;
+      phoneNumber?: string;
+      tag?: string;
+      storedAt?: Date;
+      totalEntries?: number;
+    };
+    entries?: Array<{
+      type?: string;  // "CALL" or "CHUNK"
+      rid?: string;   // request_id
+      ts?: number;    // timestamp
+      payload?: any;  // For CALL type
+      chunk?: any;    // For CHUNK type
+    }>;
+  };
 }
 
 export const CallSchema = SchemaFactory.createForClass(Call);

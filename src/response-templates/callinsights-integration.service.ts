@@ -372,6 +372,27 @@ export class CallinsightsIntegrationService {
         updatedAt: data.updatedAt,
       };
     } catch (error: any) {
+      // Special handling for known Callinsights service bugs
+      if (error.response?.status === 400 && error.response?.data?.message) {
+        const errorMessage = error.response.data.message;
+
+        // Known bug in Callinsights: formatTranscriptionsForFrontend undefined
+        // This happens when transcription is still being processed
+        if (errorMessage.includes('formatTranscriptionsForFrontend')) {
+          this.logger.warn(
+            `⚠️ Callinsights service internal error (transcription likely still processing): ${callDetailsId}`
+          );
+
+          // Return "processing" status instead of throwing error
+          return {
+            callId: callDetailsId,
+            status: 0,
+            processingStatus: 'processing',
+            error: 'Transcription still being processed by Callinsights service',
+          };
+        }
+      }
+
       this.logger.error(
         `Error getting transcription status: ${error.message}`,
         error.stack

@@ -854,53 +854,56 @@ export class CallTrackingService {
 
       const callId = (call._id as any).toString();
 
-      // Normalize logs a bit: attach callId/room/phone to each record
+      // Transform logs into optimized structure (same as file-based endpoint)
       const now = new Date();
-      const baseTimestamp =
+      const storedAt =
         timestamp && /^\d+$/.test(timestamp)
           ? new Date(parseInt(timestamp, 10))
           : timestamp
           ? new Date(timestamp)
           : now;
 
-      const logsToPersist = logs.map((log: any) => ({
-        ...log,
+      // Extract common metadata from first log
+      const firstLog = logs[0];
+      const metadata = {
         callId,
         roomName: cleanedRoomName,
         phoneNumber,
-        storedAt: new Date(),
-        baseTimestamp,
-      }));
+        tag: firstLog?.tag || `${cleanedRoomName}:conv=unknown`,
+        storedAt,
+        totalEntries: logs.length,
+      };
 
-      // Debug: Log sample of what we're about to persist
-      if (logsToPersist.length > 0) {
-        const sampleLog = logsToPersist[0];
-        this.logger.log(
-          `🔍 Sample LLM log to persist (type=${sampleLog.type}):` +
-          ` has payload=${!!sampleLog.payload}, has chunk=${!!sampleLog.chunk}`,
-        );
+      // Transform logs to only include unique fields
+      const optimizedEntries = logs.map((log: any) => {
+        const entry: any = {
+          type: log.type,
+          rid: log.request_id, // Shortened from request_id to rid
+          ts: log.ts,
+        };
 
-        // Log the keys to see what fields are present
-        this.logger.log(`🔍 Sample log keys: ${Object.keys(sampleLog).join(', ')}`);
-
-        // Log a truncated version of payload or chunk if present
-        if (sampleLog.payload) {
-          const payloadPreview = JSON.stringify(sampleLog.payload).substring(0, 200);
-          this.logger.log(`🔍 Payload preview: ${payloadPreview}...`);
+        // Only include payload for CALL type
+        if (log.type === 'CALL' && log.payload) {
+          entry.payload = log.payload;
         }
-        if (sampleLog.chunk) {
-          const chunkPreview = JSON.stringify(sampleLog.chunk).substring(0, 200);
-          this.logger.log(`🔍 Chunk preview: ${chunkPreview}...`);
-        }
-      }
 
-      // Store under a new field `llmLogs` on the Call document
-      // (Mongoose will happily store this even if not explicitly typed on the schema yet)
+        // Only include chunk for CHUNK type
+        if (log.type === 'CHUNK' && log.chunk) {
+          entry.chunk = log.chunk;
+        }
+
+        return entry;
+      });
+
+      // Store optimized structure in a single update
       const result = await this.callModel.findByIdAndUpdate(
         callId,
         {
-          $push: {
-            llmLogs: { $each: logsToPersist },
+          $set: {
+            llmLogs: {
+              metadata,
+              entries: optimizedEntries,
+            },
           },
         },
         { new: true },
@@ -917,13 +920,13 @@ export class CallTrackingService {
       }
 
       this.logger.log(
-        `✅ Stored ${logsToPersist.length} LLM log records for call ${callId}`,
+        `✅ Stored optimized LLM logs: ${logs.length} entries with shared metadata for call ${callId}`,
       );
 
       return {
         success: true,
         callId,
-        savedCount: logsToPersist.length,
+        savedCount: logs.length,
       };
     } catch (error: any) {
       this.logger.error(
@@ -937,6 +940,230 @@ export class CallTrackingService {
     }
   }
 
+  /**
+   * Process uploaded LLM log file (JSONL format, optionally gzipped)
+   */
+  async processLlmLogFile(params: {
+    filePath: string;
+    roomName: string;
+    phoneNumber: string;
+    compressed: boolean;
+    timestamp?: string;
+  }): Promise<{
+    success: boolean;
+    callId?: string;
+    savedCount?: number;
+    message?: string;
+  }> {
+    const { filePath, roomName, phoneNumber, compressed, timestamp } = params;
+
+    this.logger.log(
+      `🔄 Processing LLM log file: ${filePath} (compressed=${compressed})`,
+    );
+
+    try {
+      // Find the call
+      const cleanedRoomName = this.cleanRoomName(roomName);
+      const call = await this.findCallByRoomOrPhone(
+        cleanedRoomName,
+        phoneNumber,
+      );
+
+      if (!call) {
+        this.logger.warn(
+          `⚠️ No call found for LLM log file. room=${cleanedRoomName}, phone=${phoneNumber}`,
+        );
+
+        // Cleanup uploaded file
+        await this.deleteFile(filePath);
+
+        return {
+          success: false,
+          message: 'Call not found for this room or phone number',
+        };
+      }
+
+      const callId = (call._id as any).toString();
+
+      // Parse file line by line (memory efficient)
+      const logs = await this.parseLogFile(filePath, compressed);
+
+      this.logger.log(`📊 Parsed ${logs.length} log records from file`);
+
+      // Transform logs into optimized structure
+      const now = new Date();
+      const storedAt =
+        timestamp && /^\d+$/.test(timestamp)
+          ? new Date(parseInt(timestamp, 10))
+          : timestamp
+          ? new Date(timestamp)
+          : now;
+
+      // Extract common metadata from first log (all logs share same metadata)
+      const firstLog = logs[0];
+      const metadata = {
+        callId,
+        roomName: cleanedRoomName,
+        phoneNumber,
+        tag: firstLog?.tag || `${cleanedRoomName}:conv=unknown`,
+        storedAt,
+        totalEntries: logs.length,
+      };
+
+      // Transform logs to only include unique fields
+      const optimizedEntries = logs.map((log: any) => {
+        const entry: any = {
+          type: log.type,
+          rid: log.request_id, // Shortened from request_id to rid
+          ts: log.ts,
+        };
+
+        // Only include payload for CALL type
+        if (log.type === 'CALL' && log.payload) {
+          entry.payload = log.payload;
+        }
+
+        // Only include chunk for CHUNK type
+        if (log.type === 'CHUNK' && log.chunk) {
+          entry.chunk = log.chunk;
+        }
+
+        return entry;
+      });
+
+      // Store optimized structure in a single update
+      await this.callModel.findByIdAndUpdate(
+        callId,
+        {
+          $set: {
+            llmLogs: {
+              metadata,
+              entries: optimizedEntries,
+            },
+          },
+        },
+        { new: true },
+      );
+
+      const totalSaved = logs.length;
+
+      this.logger.log(
+        `💾 Saved optimized LLM logs: ${totalSaved} entries with shared metadata`,
+      );
+
+      // Cleanup uploaded file
+      await this.deleteFile(filePath);
+
+      this.logger.log(
+        `✅ Successfully processed and stored ${totalSaved} LLM logs for call ${callId}`,
+      );
+
+      return {
+        success: true,
+        callId,
+        savedCount: totalSaved,
+      };
+    } catch (error: any) {
+      this.logger.error(
+        `❌ Error processing LLM log file: ${error.message}`,
+      );
+      this.logger.error(error.stack);
+
+      // Cleanup uploaded file on error
+      await this.deleteFile(filePath);
+
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
+  }
+
+  /**
+   * Parse JSONL log file (with optional gzip compression)
+   * Returns array of parsed log objects
+   */
+  private async parseLogFile(
+    filePath: string,
+    compressed: boolean,
+  ): Promise<any[]> {
+    const logs: any[] = [];
+    const fs = await import('fs');
+    const zlib = await import('zlib');
+    const readline = await import('readline');
+
+    return new Promise((resolve, reject) => {
+      try {
+        let stream: any = fs.createReadStream(filePath);
+
+        // Add gunzip if compressed
+        if (compressed) {
+          stream = stream.pipe(zlib.createGunzip());
+        }
+
+        const rl = readline.createInterface({
+          input: stream,
+          crlfDelay: Infinity,
+        });
+
+        let lineNumber = 0;
+
+        rl.on('line', (line) => {
+          lineNumber++;
+
+          // Skip empty lines
+          if (!line.trim()) {
+            return;
+          }
+
+          try {
+            const parsed = JSON.parse(line);
+
+            // First line is metadata (export_type, tag, etc.) - skip it
+            if (lineNumber === 1 && parsed.export_type === 'llm_logs') {
+              this.logger.log(
+                `📄 File metadata: tag=${parsed.tag}, count=${parsed.log_count}`,
+              );
+              return;
+            }
+
+            logs.push(parsed);
+          } catch (parseError) {
+            this.logger.warn(
+              `⚠️ Failed to parse line ${lineNumber}: ${parseError.message}`,
+            );
+          }
+        });
+
+        rl.on('close', () => {
+          resolve(logs);
+        });
+
+        rl.on('error', (error) => {
+          reject(error);
+        });
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  /**
+   * Delete a file safely
+   */
+  private async deleteFile(filePath: string): Promise<void> {
+    try {
+      const fs = await import('fs');
+      if (fs.existsSync(filePath)) {
+        await fs.promises.unlink(filePath);
+        this.logger.log(`🗑️ Deleted file: ${filePath}`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `⚠️ Failed to delete file ${filePath}: ${error.message}`,
+      );
+    }
+  }
 
   /**
    * Update call with batch transcripts
